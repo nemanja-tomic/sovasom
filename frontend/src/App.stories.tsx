@@ -30,21 +30,23 @@ export const Home: StoryObj<typeof App> = {
   beforeEach: () =>
     stubFetch(async (input) =>
       Response.json(
-        String(input).endsWith('/home')
-          ? {
-              active_run: null,
-              history: [],
-            }
-          : {
-              account: {
-                id: 'synthetic-app',
-                email: 'colleague@example.com',
-                display_name: 'Test colleague',
-                is_administrator: true,
-                is_menu_maintainer: true,
+        String(input).endsWith('/colleagues')
+          ? []
+          : String(input).endsWith('/home')
+            ? {
+                active_run: null,
+                history: [],
+              }
+            : {
+                account: {
+                  id: 'synthetic-app',
+                  email: 'colleague@example.com',
+                  display_name: 'Test colleague',
+                  is_administrator: true,
+                  is_menu_maintainer: true,
+                },
+                csrf_token: 'synthetic-csrf',
               },
-              csrf_token: 'synthetic-csrf',
-            },
       ),
     ),
 };
@@ -59,4 +61,17 @@ export const ConnectionError: StoryObj<typeof App> = {
     stubFetch(async () => {
       throw new TypeError('Network unavailable');
     }),
+};
+
+export const ExpiredCredential: StoryObj<typeof App> = {
+  beforeEach: () =>
+    stubFetch(async () =>
+      Response.json(
+        {
+          detail:
+            'Temporary password expired. Ask an office administrator for help.',
+        },
+        { status: 403 },
+      ),
+    ),
 };

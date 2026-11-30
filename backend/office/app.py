@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from office.accounts.colleagues import router as colleagues_router
 from office.accounts.routes import CSRF_COOKIE, router
 from office.config import Settings
 from office.database import session_factory
@@ -43,4 +44,5 @@ def create_app(settings: Settings | None = None, clock=None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(router)
+    app.include_router(colleagues_router)
     return app

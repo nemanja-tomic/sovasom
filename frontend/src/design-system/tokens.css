@@ -292,3 +292,17 @@ p {
     scroll-behavior: auto !important;
   }
 }
+
+.colleagues {
+  margin-top: var(--space-5);
+}
+.credential,
+.colleague-details {
+  overflow-wrap: anywhere;
+}
+input[type='checkbox'] {
+  width: 1.25rem;
+  height: 1.25rem;
+  vertical-align: middle;
+  margin-right: var(--space-1);
+}

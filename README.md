@@ -1,6 +1,6 @@
 # Out & About
 
-A private office home for coffee and bakery trips. This first slice supports runtime office setup, sign-in, persistent sessions and sign-out. Run announcement arrives in a later slice.
+A private office home for coffee and bakery trips. It supports runtime office setup, sign-in, persistent sessions, administrator-created colleagues and separate administrator/menu-maintainer permissions. Run announcement arrives in a later slice.
 
 The modular FastAPI application lives in `backend/office` (accounts/access first), with SQLAlchemy and schema-only Alembic migrations. `frontend/src/design-system` owns Postcard Club tokens and accessible primitives; React 19/Vite builds the SPA. Caddy serves the build and the same-origin `/api` proxy. PostgreSQL has persistent storage and no published port. A worker will use the backend image when durable work is introduced.
 
@@ -60,6 +60,12 @@ AWS storage, Terraform bootstrap, GitHub OIDC, DNS and independent operator reco
 are documented in [the infrastructure runbook](infra/README.md). The retained
 foundation and disposable application use separate states; application teardown
 preserves backup storage and Terraform state history.
+
+## Add colleagues and assign permissions
+
+Administrators use **Colleagues and permissions** on the office home to add a display name and unique login email. Confirm the colleague’s identity outside the app and privately hand over the generated temporary password before dismissing it. It is shown once, expires after 24 hours, and cannot be retrieved. The colleague signs in, chooses a personal password of at least 12 characters, then signs in again; office access stays blocked until setup succeeds. Expired credentials direct the colleague to an administrator; credential recovery is delivered by ticket 03.
+
+The administrator and menu-maintainer checkboxes grant separate responsibilities. Administrators have equal authority; the final administrator cannot be demoted, including by concurrent changes. Each permission change preserves the other grant. Only administrators can read the colleague management list and colleagues’ login emails.
 
 ## Codex MCP setup
 

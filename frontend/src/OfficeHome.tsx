@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Account } from './api';
 import { Brand } from './Brand';
 import { Button } from './design-system/Button';
@@ -8,10 +8,12 @@ export function OfficeHome({
   account,
   onSignOut,
   notice,
+  colleagues,
 }: {
   account: Account;
   onSignOut: () => Promise<void>;
   notice?: string;
+  colleagues?: ReactNode;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -70,6 +72,7 @@ export function OfficeHome({
             </div>
           </Postcard>
         </div>
+        {colleagues && <div className="colleagues">{colleagues}</div>}
         <p className="office-note muted">
           Your private office corner for coffee and bakery trips.
         </p>

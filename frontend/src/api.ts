@@ -5,7 +5,20 @@ export type Account = {
   is_administrator: boolean;
   is_menu_maintainer: boolean;
 };
-export type Identity = { account: Account; csrf_token: string };
+export type Permissions = Pick<
+  Account,
+  'is_administrator' | 'is_menu_maintainer'
+>;
+export type Handoff = {
+  colleague: Account;
+  temporary_password: string;
+  expires_at: string;
+};
+export type Identity = {
+  account: Account;
+  csrf_token: string;
+  requires_password_setup?: boolean;
+};
 
 export class ApiError extends Error {
   constructor(
@@ -32,6 +45,29 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  csrf: () => request<{ csrf_token: string }>('/auth/csrf'),
+  colleagues: () => request<Account[]>('/office/colleagues'),
+  createColleague: (
+    csrf: string,
+    values: Permissions & { email: string; display_name: string },
+  ) =>
+    request<Handoff>('/office/colleagues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify(values),
+    }),
+  permissions: (csrf: string, id: string, values: Partial<Permissions>) =>
+    request<Account>(`/office/colleagues/${id}/permissions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify(values),
+    }),
+  setupPassword: (csrf: string, password: string) =>
+    request<void>('/auth/setup-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ password }),
+    }),
   session: () => request<Identity>('/auth/session'),
   home: () => request<{ active_run: null; history: [] }>('/office/home'),
   async login(email: string, password: string) {

@@ -5,7 +5,12 @@ export default defineConfig({
   workers: 2,
   forbidOnly: !!process.env.CI,
   snapshotPathTemplate: '{testDir}/__screenshots__/{projectName}/{arg}{ext}',
-  use: { baseURL: 'http://127.0.0.1:6006', browserName: 'chromium' },
+  use: {
+    baseURL: 'http://127.0.0.1:6006',
+    browserName: 'chromium',
+    timezoneId: 'UTC',
+    locale: 'en-US',
+  },
   webServer: {
     command: process.env.STORYBOOK_STATIC
       ? 'node ../scripts/serve-storybook.mjs'

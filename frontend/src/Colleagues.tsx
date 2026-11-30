@@ -1,0 +1,191 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Account, Handoff, Permissions } from './api';
+import { Button } from './design-system/Button';
+import { Postcard } from './design-system/Postcard';
+import { TextField } from './design-system/TextField';
+
+export function Colleagues({
+  load,
+  create,
+  save,
+}: {
+  load: () => Promise<Account[]>;
+  create: (
+    values: Permissions & { email: string; display_name: string },
+  ) => Promise<Handoff>;
+  save: (id: string, values: Partial<Permissions>) => Promise<Account>;
+}) {
+  const [people, setPeople] = useState<Account[]>([]);
+  const [handoff, setHandoff] = useState<Handoff>();
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    let live = true;
+    load()
+      .then((rows) => {
+        if (live) setPeople(rows);
+      })
+      .catch((error: unknown) => {
+        if (live)
+          setError(
+            error instanceof Error
+              ? error.message
+              : 'Could not load colleagues.',
+          );
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [load]);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setPending(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await create({
+        email: String(data.get('email')),
+        display_name: String(data.get('display_name')),
+        is_administrator: data.has('administrator'),
+        is_menu_maintainer: data.has('maintainer'),
+      });
+      setHandoff(result);
+      setPeople((rows) => [...rows, result.colleague]);
+      form.reset();
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : 'Could not add colleague.',
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+  async function update(person: Account, values: Partial<Permissions>) {
+    setPending(true);
+    setError('');
+    setNotice('');
+    try {
+      const saved = await save(person.id, values);
+      setPeople((rows) =>
+        rows.map((row) => (row.id === saved.id ? saved : row)),
+      );
+      setNotice('Permissions saved.');
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : 'Could not save permissions.',
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <section className="stack" aria-labelledby="colleagues-title">
+      <h2 id="colleagues-title">Colleagues and permissions</h2>
+      {error && (
+        <p role="alert" className="alert">
+          {error}
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {handoff ? (
+        <Postcard tone="green">
+          <div className="stack">
+            <h2>Private credential handoff</h2>
+            <p>
+              Confirm {handoff.colleague.display_name}’s identity outside the
+              app before privately sharing this temporary password. It is shown
+              once and cannot be retrieved.
+            </p>
+            <p className="credential">{handoff.temporary_password}</p>
+            <p>
+              Expires: {new Date(handoff.expires_at).toLocaleString()}. A
+              personal password is required before office access.
+            </p>
+            <Button onClick={() => setHandoff(undefined)}>
+              I’ve saved it privately
+            </Button>
+          </div>
+        </Postcard>
+      ) : (
+        <Postcard>
+          <form className="stack" onSubmit={submit} aria-busy={pending}>
+            <h2>Add a colleague</h2>
+            <TextField
+              label="Display name"
+              name="display_name"
+              required
+              maxLength={100}
+              pattern=".*\S.*"
+              disabled={pending}
+            />
+            <TextField
+              label="Login email"
+              name="email"
+              type="email"
+              required
+              maxLength={320}
+              disabled={pending}
+            />
+            <label>
+              <input type="checkbox" name="administrator" disabled={pending} />{' '}
+              Office administrator
+            </label>
+            <p>
+              Administrators have equal authority to manage colleagues and
+              permissions.
+            </p>
+            <label>
+              <input type="checkbox" name="maintainer" disabled={pending} />{' '}
+              Menu maintainer
+            </label>
+            <Button type="submit" disabled={pending}>
+              {pending ? 'Saving…' : 'Add colleague'}
+            </Button>
+          </form>
+        </Postcard>
+      )}
+      {loading && <p role="status">Loading colleagues…</p>}
+      {people.map((person) => (
+        <Postcard key={person.id} tone="lavender">
+          <div className="stack colleague-details">
+            <h3>{person.display_name}</h3>
+            <p>{person.email}</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={person.is_administrator}
+                disabled={pending}
+                onChange={(event) =>
+                  void update(person, {
+                    is_administrator: event.target.checked,
+                  })
+                }
+              />{' '}
+              Office administrator for {person.display_name}
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={person.is_menu_maintainer}
+                disabled={pending}
+                onChange={(event) =>
+                  void update(person, {
+                    is_menu_maintainer: event.target.checked,
+                  })
+                }
+              />{' '}
+              Menu maintainer for {person.display_name}
+            </label>
+          </div>
+        </Postcard>
+      ))}
+    </section>
+  );
+}

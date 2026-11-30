@@ -93,3 +93,88 @@ for (const story of [
     ).toBe(true);
   });
 }
+
+for (const story of ['default', 'duplicate-email', 'pending']) {
+  test(`colleague handoff ${story}`, async ({ page }) => {
+    await page.goto(
+      `/iframe.html?id=office-colleagues--${story}&viewMode=story`,
+    );
+    await page
+      .getByLabel('Display name', { exact: true })
+      .fill('New colleague');
+    await page.getByLabel('Login email').fill('new@example.com');
+    await page.getByRole('button', { name: 'Add colleague' }).click();
+    if (story === 'default') {
+      await expect(page.getByText('synthetic-handoff-password')).toBeVisible();
+      await page
+        .getByRole('button', { name: 'I’ve saved it privately' })
+        .click();
+      await expect(page.getByText('synthetic-handoff-password')).toHaveCount(0);
+    } else if (story === 'duplicate-email')
+      await expect(page.getByRole('alert')).toContainText('already in use');
+    else
+      await expect(
+        page.getByRole('button', { name: 'Saving…' }),
+      ).toBeDisabled();
+  });
+}
+for (const story of ['pending', 'expired']) {
+  test(`password setup ${story}`, async ({ page }) => {
+    await page.goto(
+      `/iframe.html?id=office-password-setup--${story}&viewMode=story`,
+    );
+    await page
+      .getByLabel('New password', { exact: true })
+      .fill('personal synthetic password');
+    await page
+      .getByLabel('Confirm password', { exact: true })
+      .fill('personal synthetic password');
+    await page.getByRole('button', { name: 'Save personal password' }).click();
+    if (story === 'expired')
+      await expect(page.getByRole('alert')).toContainText('administrator');
+    else
+      await expect(
+        page.getByRole('button', { name: 'Saving…' }),
+      ).toBeDisabled();
+  });
+}
+for (const story of [
+  'office-colleagues--default',
+  'office-password-setup--default',
+]) {
+  test(`@visual ${story}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+    await expect(page.locator('#storybook-root')).not.toBeEmpty();
+    if (story.includes('colleagues'))
+      await expect(
+        page.getByText('existing@example.com', { exact: true }),
+      ).toBeVisible();
+    await expect(page).toHaveScreenshot(`${story}.png`, {
+      fullPage: true,
+      animations: 'disabled',
+    });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  });
+}
+
+test('@visual private credential handoff', async ({ page }) => {
+  await page.goto('/iframe.html?id=office-colleagues--default&viewMode=story');
+  await page.getByLabel('Display name', { exact: true }).fill('New colleague');
+  await page.getByLabel('Login email').fill('new@example.com');
+  await page.getByRole('button', { name: 'Add colleague' }).click();
+  await expect(page.getByText('synthetic-handoff-password')).toBeVisible();
+  // Fixed timezone keeps the expiry display stable across developers and CI.
+  await expect(page).toHaveScreenshot('office-colleagues-handoff.png', {
+    fullPage: true,
+    animations: 'disabled',
+  });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});

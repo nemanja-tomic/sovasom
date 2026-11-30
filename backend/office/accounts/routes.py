@@ -6,10 +6,11 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from office.accounts.models import Account, Grant, LoginSession, Membership
+from office.accounts.models import Account, LoginSession, Membership
+from office.accounts.profiles import account_profile
 
 router = APIRouter(prefix="/api")
 SESSION_COOKIE = "__Host-office_session"
@@ -45,25 +46,41 @@ def current_session(request: Request, db: Session = Depends(database)) -> LoginS
     return session
 
 
-def office_member(
-    session: LoginSession = Depends(current_session), db: Session = Depends(database)
+def check_temporary_expiry(account: Account, request: Request):
+    if (
+        account.temporary_password_expires_at is not None
+        and account.temporary_password_expires_at <= request.app.state.now()
+    ):
+        raise HTTPException(
+            403, "Temporary password expired. Ask an office administrator for help."
+        )
+
+
+def authenticated_member(
+    request: Request,
+    session: LoginSession = Depends(current_session),
+    db: Session = Depends(database),
 ) -> Account:
     membership = db.get(Membership, session.account_id)
     if not membership or not membership.active:
         raise HTTPException(403, "Your office access is no longer available.")
-    return db.get(Account, session.account_id)
+    account = db.get(Account, session.account_id)
+    check_temporary_expiry(account, request)
+    return account
+
+
+def office_member(
+    account: Account = Depends(authenticated_member),
+) -> Account:
+    if account.temporary_password_expires_at is not None:
+        raise HTTPException(403, "Choose a personal password before entering the office.")
+    return account
 
 
 def profile(account: Account, csrf: str, db: Session) -> dict:
-    roles = set(db.scalars(select(Grant.role).where(Grant.account_id == account.id)))
     return {
-        "account": {
-            "id": str(account.id),
-            "email": account.email,
-            "display_name": account.display_name,
-            "is_administrator": "administrator" in roles,
-            "is_menu_maintainer": "menu_maintainer" in roles,
-        },
+        "account": account_profile(account, db),
+        "requires_password_setup": account.temporary_password_expires_at is not None,
         "csrf_token": csrf,
     }
 
@@ -107,7 +124,9 @@ def login(
     credentials: Credentials, request: Request, response: Response, db: Session = Depends(database)
 ):
     account = db.scalar(
-        select(Account).where(Account.email == credentials.email.strip().casefold())
+        select(Account)
+        .where(Account.email == credentials.email.strip().casefold())
+        .with_for_update()
     )
     try:
         passwords.verify(account.password_hash if account else dummy_hash, credentials.password)
@@ -118,6 +137,7 @@ def login(
     membership = db.get(Membership, account.id)
     if not membership or not membership.active:
         raise HTTPException(403, "Your office access is no longer available.")
+    check_temporary_expiry(account, request)
     now = request.app.state.now()
     if old_token := request.cookies.get(SESSION_COOKIE):
         if old_session := db.get(LoginSession, digest(old_token)):
@@ -142,7 +162,7 @@ def login(
 def session_info(
     request: Request,
     response: Response,
-    account: Account = Depends(office_member),
+    account: Account = Depends(authenticated_member),
     session: LoginSession = Depends(current_session),
     db: Session = Depends(database),
 ):
@@ -165,3 +185,47 @@ def logout(
 @router.get("/office/home")
 def home(account: Account = Depends(office_member)):
     return {"active_run": None, "history": []}
+
+
+class PersonalPassword(BaseModel):
+    password: str = Field(min_length=12, max_length=1024, repr=False)
+
+
+@router.post("/auth/setup-password", status_code=204)
+def setup_password(
+    values: PersonalPassword,
+    request: Request,
+    response: Response,
+    account: Account = Depends(authenticated_member),
+    session: LoginSession = Depends(current_session),
+    db: Session = Depends(database),
+):
+    # Serialize replacement with login and other setup attempts for this account.
+    account = db.scalar(
+        select(Account)
+        .where(Account.id == account.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    db.refresh(session)
+    if session.revoked_at or account.temporary_password_expires_at is None:
+        raise HTTPException(401, "Please sign in again.")
+    check_temporary_expiry(account, request)
+    try:
+        passwords.verify(account.password_hash, values.password)
+    except VerificationError:
+        pass
+    else:
+        raise HTTPException(
+            422, "Choose a personal password different from the temporary password."
+        )
+    account.password_hash = passwords.hash(values.password)
+    account.temporary_password_expires_at = None
+    db.execute(
+        update(LoginSession)
+        .where(LoginSession.account_id == account.id)
+        .values(revoked_at=request.app.state.now())
+    )
+    db.commit()
+    for name in [SESSION_COOKIE, CSRF_COOKIE]:
+        cookie(response, name, "", 0)
