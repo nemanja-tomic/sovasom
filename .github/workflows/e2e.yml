@@ -1,7 +1,9 @@
 name: Verify office application end to end
 on:
   workflow_dispatch:
-  workflow_call:
+  schedule:
+    # Nightly at 02:37 UTC, away from the busy start of the hour.
+    - cron: '37 2 * * *'
 permissions:
   contents: read
 jobs:

@@ -8,10 +8,8 @@ permissions:
 jobs:
   verify:
     uses: ./.github/workflows/ci.yml
-  browsers:
-    uses: ./.github/workflows/e2e.yml
   publish:
-    needs: [verify, browsers]
+    needs: [verify]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
