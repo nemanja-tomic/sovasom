@@ -288,3 +288,53 @@ def test_runner_transport_preserves_custom_port(tmp_path):
     assert config["port"] == "2222"
     assert config["host"] == "deploy@mini.example.com"
     assert "synthetic-private-key" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "stage", ["configuration", "source archive", "source upload", "provisioning"]
+)
+def test_host_configuration_identifies_failed_stage_without_exposing_inputs(tmp_path, stage):
+    for tool in ("git", "ssh"):
+        binary = tmp_path / tool
+        binary.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "stage = os.environ['FAIL_STAGE']\n"
+            "is_archive = sys.argv[1] == 'archive'\n"
+            "is_upload = 'tar -xf' in sys.argv[-1]\n"
+            "fails = (is_archive and stage == 'source archive') or "
+            "(not is_archive and stage == ('source upload' if is_upload else 'provisioning'))\n"
+            "if fails:\n"
+            " print('synthetic-private-input', file=sys.stderr)\n"
+            " sys.exit(1)\n"
+        )
+        binary.chmod(0o700)
+    config = tmp_path / "config.json"
+    config.write_text(
+        "{}"
+        if stage == "configuration"
+        else json.dumps(
+            {
+                "host": "deploy@mini.example.com",
+                "directory": "/srv/office",
+                "bucket": "fictional-backups",
+                "prefix": "archives/office/",
+                "known_hosts": "/synthetic/hosts",
+                "ssh_identity": "/synthetic/key",
+            }
+        )
+    )
+    result = subprocess.run(
+        [sys.executable, str(REPO / "scripts/configure-host.py"), str(config)],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "FAIL_STAGE": stage,
+            "SETUP_JSON": "synthetic-private-input",
+        },
+    )
+    assert result.returncode == 1
+    assert f"failed during {stage}" in result.stderr
+    assert "synthetic-private-input" not in result.stdout + result.stderr

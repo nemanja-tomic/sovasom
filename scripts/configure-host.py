@@ -11,17 +11,24 @@ from pathlib import Path
 from backup import Transfer
 
 os.umask(0o077)
+stage = "configuration"
 try:
     transfer = Transfer(json.loads(Path(sys.argv[1]).read_text()))
     directory = transfer.config["directory"] + "/tools"
     with tempfile.TemporaryFile() as archive:
-        subprocess.run(["git", "archive", "HEAD"], stdout=archive, check=True)
+        stage = "source archive"
+        subprocess.run(
+            ["git", "archive", "HEAD"], stdout=archive, stderr=subprocess.DEVNULL, check=True
+        )
         archive.seek(0)
+        stage = "source upload"
         transfer.remote(
             f"umask 077; mkdir -p {shlex.quote(directory)} && "
             f"tar -xf - -C {shlex.quote(directory)}",
             stdin=archive,
         )
+    print("Source upload completed.", flush=True)
+    stage = "provisioning"
     command = shlex.join(
         [
             "uv",
@@ -36,8 +43,10 @@ try:
     transfer.remote(
         f"cd {shlex.quote(directory)} && {command}", input=os.environ["SETUP_JSON"].encode()
     )
+    print("Host provisioning completed.", flush=True)
 except Exception:
     print(
-        "Host configuration failed; inspect private setup inputs and SSH access.", file=sys.stderr
+        f"Host configuration failed during {stage}; inspect private setup inputs and SSH access.",
+        file=sys.stderr,
     )
     sys.exit(1)
