@@ -56,7 +56,9 @@ jobs:
                       'BACKUP_KNOWN_HOSTS', 'BACKUP_SSH_KEY']
           if not all(os.environ.get(key) for key in required):
               raise SystemExit('Missing backup configuration')
-          (root / 'backup-key').write_text(os.environ['BACKUP_SSH_KEY'])
+          # Restore the final newline trimmed by gh secret set; normalize pasted CRLF.
+          key = os.environ['BACKUP_SSH_KEY'].replace('\r\n', '\n').rstrip('\n') + '\n'
+          (root / 'backup-key').write_text(key)
           (root / 'backup-hosts').write_text(os.environ['BACKUP_KNOWN_HOSTS'] + '\n')
           (root / 'backup.json').write_text(json.dumps({
               'host': os.environ['BACKUP_HOST'], 'directory': os.environ['BACKUP_DIRECTORY'],

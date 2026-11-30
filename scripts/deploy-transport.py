@@ -18,7 +18,9 @@ required = [
 ]
 if not all(os.environ.get(key) for key in required):
     raise SystemExit("Missing deployment configuration")
-(root / "deploy-key").write_text(os.environ["DEPLOY_SSH_KEY"])
+# gh secret set trims trailing newlines from stdin; OpenSSH requires the final LF.
+key = os.environ["DEPLOY_SSH_KEY"].replace("\r\n", "\n").rstrip("\n") + "\n"
+(root / "deploy-key").write_text(key)
 (root / "deploy-hosts").write_text(os.environ["DEPLOY_KNOWN_HOSTS"] + "\n")
 (root / "deploy.json").write_text(
     json.dumps(

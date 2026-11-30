@@ -2,8 +2,10 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -264,6 +266,59 @@ def test_compatible_rollback_starts_retained_release(host):
     assert result.returncode == 0, result.stderr
     assert json.loads((root / "active.json").read_text())["release"] == "b" * 40
     assert (root / "current").resolve() == prior
+
+
+@pytest.mark.parametrize("transport", ["deployment", "backup"])
+@pytest.mark.parametrize("line_ending", ["", "\n", "\r\n"])
+def test_transport_secret_roundtrip_produces_loadable_ssh_key(tmp_path, transport, line_ending):
+    original = tmp_path / "original-key"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(original)], check=True)
+    key = original.read_text()
+    # gh secret set trims trailing CR/LF from stdin; also cover pasted CRLF keys.
+    payload = key.rstrip("\n") + line_ending
+    if line_ending == "\r\n":
+        payload = payload.replace("\r\n", "\n").replace("\n", "\r\n")
+    if transport == "deployment":
+        command = [sys.executable, str(REPO / "scripts/deploy-transport.py")]
+        identity = tmp_path / "deploy-key"
+    else:
+        workflow = (REPO / ".github/workflows/backups.yml").read_text()
+        inline = workflow.split(
+            "      - name: Create private transport configuration\n        run: |\n", 1
+        )[1].split("\n      - name:", 1)[0]
+        command = [
+            "sh",
+            "-c",
+            textwrap.dedent(inline).replace("uv run --frozen python", shlex.quote(sys.executable)),
+        ]
+        identity = tmp_path / "backup-key"
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "DEPLOY_HOST": "deploy@mini.example.com",
+            "DEPLOY_ROOT": "/srv/office",
+            "DEPLOY_SSH_KEY": payload,
+            "DEPLOY_KNOWN_HOSTS": "synthetic-host-key",
+            "BACKUP_HOST": "backup@mini.example.com",
+            "BACKUP_PORT": "2222",
+            "BACKUP_DIRECTORY": "/srv/office",
+            "BACKUP_BUCKET": "fictional-backups",
+            "BACKUP_PREFIX": "archives/office/",
+            "BACKUP_SSH_KEY": payload,
+            "BACKUP_KNOWN_HOSTS": "synthetic-host-key",
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert key not in result.stdout + result.stderr
+    validation = subprocess.run(
+        ["ssh-keygen", "-y", "-P", "", "-f", str(identity)], capture_output=True
+    )
+    assert validation.returncode == 0, "Transport produced an unreadable private key"
+    assert identity.read_bytes() == key.encode()
 
 
 def test_runner_transport_preserves_custom_port(tmp_path):
