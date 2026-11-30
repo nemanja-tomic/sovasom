@@ -22,7 +22,9 @@ def transfer(tmp_path):
         "ssh": """import json, os, sys
 from pathlib import Path
 Path(os.environ['S3_TEST'], 'ssh.json').write_text(json.dumps(sys.argv[1:]))
-if os.environ.get('FAIL_SSH'): sys.exit(1)
+if os.environ.get('FAIL_SSH'):
+ print(os.environ.get('SSH_DIAGNOSTIC', ''), file=sys.stderr)
+ sys.exit(1)
 if 'probe' in sys.argv[-1]: print(os.environ.get('DB_STATE', 'existing'))
 elif 'setup.py' in sys.argv[-1]:
  open(os.environ['S3_TEST'] + '/migrated', 'w').write('yes')
@@ -101,6 +103,29 @@ def test_verified_upload_records_success_and_freshness(transfer):
     assert status.returncode == 0, status.stderr
     assert "Last successful backup:" in status.stdout
     assert "age hours:" in status.stdout
+
+
+@pytest.mark.parametrize(
+    ("diagnostic", "category"),
+    [
+        ("Host key verification failed.", "host-key verification failed"),
+        ("REMOTE HOST IDENTIFICATION HAS CHANGED", "host-key verification failed"),
+        ("Permission denied (publickey).", "authentication denied"),
+        ("Load key: error in libcrypto", "private key could not be loaded"),
+        ("Load key: invalid format", "private key could not be loaded"),
+        ("Connection timed out", "connection timed out"),
+        ("Connection refused", "connection refused"),
+        ("mkdir: Permission denied", "remote filesystem permission denied"),
+        ("unrecognized remote failure", "remote command or connection failed"),
+    ],
+)
+def test_ssh_failure_reports_only_safe_category(transfer, diagnostic, category):
+    run, state = transfer
+    result = run("migrate", FAIL_SSH="1", SSH_DIAGNOSTIC=diagnostic + "\nsynthetic-private-payload")
+    assert result.returncode == 1
+    assert f"SSH operation failed: {category}" in result.stderr
+    assert "synthetic-private-payload" not in result.stdout + result.stderr
+    assert not (state / "migrated").exists()
 
 
 @pytest.mark.parametrize("failure", ["FAIL_SSH", "FAIL_AWS", "CORRUPT", "NO_VERSION"])

@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from backup import Transfer
+from backup import BackupError, Transfer
 
 os.umask(0o077)
 stage = "configuration"
@@ -44,9 +44,11 @@ try:
         f"cd {shlex.quote(directory)} && {command}", input=os.environ["SETUP_JSON"].encode()
     )
     print("Host provisioning completed.", flush=True)
-except Exception:
+except Exception as error:
+    detail = f" {error}" if isinstance(error, BackupError) else ""
     print(
-        f"Host configuration failed during {stage}; inspect private setup inputs and SSH access.",
+        f"Host configuration failed during {stage}; inspect private setup inputs and SSH access."
+        f"{detail}",
         file=sys.stderr,
     )
     sys.exit(1)

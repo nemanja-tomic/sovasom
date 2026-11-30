@@ -19,9 +19,39 @@ class BackupError(Exception):
 
 
 def run(command, **kwargs):
+    is_ssh = command[0] == "ssh"
     try:
-        return subprocess.run(command, check=True, stderr=subprocess.DEVNULL, **kwargs)
-    except OSError, subprocess.CalledProcessError:
+        return subprocess.run(
+            command,
+            check=True,
+            stderr=subprocess.PIPE if is_ssh else subprocess.DEVNULL,
+            **kwargs,
+        )
+    except subprocess.CalledProcessError as error:
+        if is_ssh:
+            # Remote stderr may contain private inputs. Emit only fixed categories.
+            diagnostic = error.stderr or b""
+            if isinstance(diagnostic, bytes):
+                diagnostic = diagnostic.decode(errors="replace")
+            diagnostic = diagnostic.lower()
+            categories = [
+                ("host key verification failed", "host-key verification failed"),
+                ("remote host identification has changed", "host-key verification failed"),
+                ("error in libcrypto", "private key could not be loaded"),
+                ("invalid format", "private key could not be loaded"),
+                ("unprotected private key file", "private key permissions are too open"),
+                ("permission denied (", "authentication denied"),
+                ("timed out", "connection timed out"),
+                ("connection refused", "connection refused"),
+                ("permission denied", "remote filesystem permission denied"),
+            ]
+            category = next(
+                (message for pattern, message in categories if pattern in diagnostic),
+                "remote command or connection failed",
+            )
+            raise BackupError(f"SSH operation failed: {category}.") from None
+        raise BackupError("External backup operation failed; migration is blocked.") from None
+    except OSError:
         raise BackupError("External backup operation failed; migration is blocked.") from None
 
 

@@ -337,4 +337,6 @@ def test_host_configuration_identifies_failed_stage_without_exposing_inputs(tmp_
     )
     assert result.returncode == 1
     assert f"failed during {stage}" in result.stderr
+    if stage in {"source upload", "provisioning"}:
+        assert "SSH operation failed: remote command or connection failed" in result.stderr
     assert "synthetic-private-input" not in result.stdout + result.stderr
