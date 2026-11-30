@@ -21,6 +21,7 @@ FOUNDATION_OUTPUTS = {
     "BACKUP_BUCKET_NAME": "backup_bucket_name",
     "INFRASTRUCTURE_ROLE_ARN": "infrastructure_role_arn",
     "BACKUP_ROLE_ARN": "backup_role_arn",
+    "CERTIFICATE_ROLE_ARN": "certificate_role_arn",
 }
 
 
@@ -163,10 +164,27 @@ def prepare(config, non_interactive, parent):
         raise ConfigurationError(
             "Host setup requires a generated single-line database password (32+)."
         )
-    if set(setup) - {"hostname", "database_password", "backup_recipient", "bootstrap"}:
+    if set(setup) - {
+        "hostname",
+        "database_password",
+        "backup_recipient",
+        "bootstrap",
+        "http_port",
+        "https_port",
+        "public_https_port",
+        "dns_tls",
+    }:
         raise ConfigurationError(
             "Host setup contains unexpected fields; do not include recovery keys."
         )
+    for key in ("http_port", "https_port", "public_https_port"):
+        service_port = setup.get(key, 80 if key == "http_port" else 443)
+        if type(service_port) is not int or not 1 <= service_port <= 65535:
+            raise ConfigurationError(f"Host setup {key} must be an integer from 1 to 65535.")
+    if type(setup.get("dns_tls", False)) is not bool:
+        raise ConfigurationError("Host setup dns_tls must be a boolean.")
+    if setup.get("http_port", 80) == setup.get("https_port", 443):
+        raise ConfigurationError("HTTP and HTTPS host ports must differ.")
     recipient = setup.get("backup_recipient", "")
     if not isinstance(recipient, str) or not re.fullmatch(r"age1[a-z0-9]{58}", recipient):
         raise ConfigurationError(

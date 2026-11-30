@@ -209,7 +209,8 @@ def test_recovery_rechecks_maintenance_under_the_host_lock(host):
     assert not log.exists()
 
 
-def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path):
+@pytest.mark.parametrize("ports", [{}, {"https_port": 9443, "public_https_port": 10443}])
+def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path, ports):
     run, root, log = host
     destination = root / "new-host"
     script = REPO / "scripts/provision-host.py"
@@ -224,6 +225,7 @@ def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path)
             "hostname": "office.example.com",
             "database_password": "synthetic-only-password-32-characters",
             "backup_recipient": "synthetic",
+            **ports,
         }
     )
     for _ in range(2):
@@ -241,6 +243,11 @@ def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path)
         )
         assert result.returncode == 0, result.stderr
     assert (destination / "database-password").stat().st_mode & 0o777 == 0o444
+    runtime = (destination / "runtime.env").read_text()
+    port = ports.get("public_https_port", 443)
+    origin = "https://office.example.com" + (f":{port}" if port != 443 else "")
+    assert f"PUBLIC_ORIGIN={origin}\n" in runtime
+    assert f"HTTPS_PORT={ports.get('https_port', 443)}\n" in runtime
 
 
 def test_failed_role_rotation_can_be_retried_with_retained_input(host):

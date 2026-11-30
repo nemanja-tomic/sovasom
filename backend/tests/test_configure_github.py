@@ -38,7 +38,8 @@ if name=='terraform':
  else:
   print({'state_bucket_name':'fictional-state','backup_bucket_name':'fictional-backups',
    'infrastructure_role_arn':'arn:aws:iam::111122223333:role/fictional-infrastructure',
-   'backup_role_arn':'arn:aws:iam::111122223333:role/fictional-backup'}[args[-1]])
+   'backup_role_arn':'arn:aws:iam::111122223333:role/fictional-backup',
+   'certificate_role_arn':'arn:aws:iam::111122223333:role/fictional-certificate'}[args[-1]])
 """
         )
         tool.chmod(0o700)
@@ -113,7 +114,7 @@ def test_setup_uploads_complete_configuration_using_stdin_without_printing_paylo
     result = run()
     assert result.returncode == 0, result.stderr
     uploads = [entry for entry in records(log) if "set" in entry["args"]]
-    assert len(uploads) == 16  # Eight infrastructure + five host variables + three secrets.
+    assert len(uploads) == 17  # Nine infrastructure + five host variables + three secrets.
     values = {entry["args"][2]: entry["payload"] for entry in uploads}
     assert values["BACKUP_DIRECTORY"] == "/Users/deploy/Library/Application Support/office/current"
     assert values["BACKUP_PREFIX"] == "archives/fictional-office/"
@@ -228,3 +229,27 @@ def test_custom_port_uploads_separately_and_looks_up_bracketed_host_key(operator
     assert values["BACKUP_SSH_PORT"] == "2222"
     assert json.loads(config.read_text())["ssh_port"] == "2222"
     assert any(entry["args"][:2] == ["-F", "[mini.example.com]:2222"] for entry in entries)
+
+
+@pytest.mark.parametrize("port", [0, 65536, True, "9443", "443\nINJECTED=value"])
+def test_invalid_https_ports_block_uploads(operator, port):
+    run, config, setup, log = operator
+    values = json.loads(setup.read_text())
+    values["https_port"] = port
+    setup.write_text(json.dumps(values))
+    result = run()
+    assert result.returncode == 1
+    assert "https_port must be an integer" in result.stderr
+    assert not any("set" in entry["args"] for entry in records(log))
+
+
+def test_custom_https_mapping_is_uploaded_in_private_setup(operator):
+    run, config, setup, log = operator
+    values = json.loads(setup.read_text())
+    values.update(https_port=9443, public_https_port=10443)
+    setup.write_text(json.dumps(values))
+    result = run()
+    assert result.returncode == 0, result.stderr
+    upload = next(entry for entry in records(log) if "HOST_SETUP_JSON" in entry["args"])
+    assert json.loads(upload["payload"])["https_port"] == 9443
+    assert json.loads(upload["payload"])["public_https_port"] == 10443

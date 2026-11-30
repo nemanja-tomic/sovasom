@@ -76,8 +76,37 @@ remove `bootstrap` from this GitHub secret immediately and from temporary operat
 files. Keep the password-manager recovery originals. The host deletes
 `bootstrap.json` after successful initialization; later releases run migrations
 only. Failed initialization retains its private input for an assessed retry.
+Optional integer fields `http_port` and `https_port` set the host's published
+ports (defaults 80 and 443); `public_https_port` sets the browser-facing HTTPS
+port (default 443). Keep actual router mappings in private setup JSON. The host
+HTTPS port maps to Caddy's container port 443, while the public port becomes part
+of `PUBLIC_ORIGIN` for origin validation. Reapply setup after changing these
+fields, then recreate backend/web containers through the serialized release
+workflow. With only a nonstandard public HTTPS port forwarded, automatic
+certificate issuance/renewal requires DNS validation or an additional public
+80/443 forwarding rule; changing Docker's published port alone cannot enable it.
 Setup refuses a changed database password; editing the file alone cannot rotate
 an existing PostgreSQL role.
+
+For DNS validation, set private setup field `dns_tls` to `true`. Apply the
+foundation's dedicated certificate role with independent operator access and
+upload its `certificate_role_arn` output as repository variable
+`CERTIFICATE_ROLE_ARN` (the GitHub configuration script also manages this value).
+Run **Renew DNS TLS certificate** before deploying a DNS-TLS-enabled web image.
+This workflow checks daily at 03:23 UTC and supports manual runs. Certbot renews
+only when needed, using temporary OIDC credentials to create/remove the existing
+hostname's `_acme-challenge` TXT record. The role can change only that TXT record,
+and cannot manage infrastructure or access application backups.
+
+The controller retrieves the previous private ACME account/renewal state over
+verified SSH, runs the pinned Certbot Route 53 image, and returns the renewed
+certificate and state on SSH stdin. The host validates the PEM pair before
+atomically replacing the served certificate and reloading Caddy. ACME state stays
+under `<root>/tls/acme.tar.gz`; only `<root>/tls/served` mounts into Caddy, read-only.
+The host receives no AWS credentials. Renewal shares the maintenance concurrency
+group and host lock with releases. Treat workflow failures as requiring operator
+attention before the existing certificate expires. Keep certificate/account files
+private and out of workflow artifacts and repository history.
 
 The deployment directory is 0700. `runtime.env` and bootstrap inputs are 0600.
 Only the database and backend mount `database-password`; the backend explicitly
@@ -91,9 +120,13 @@ uses an internal network and retains its named volume across image changes.
 
 ## Release protocol
 
-**Release to the Mac mini** runs on main and manually. Reusable Linux jobs run the
-full backend/PostgreSQL suite, frontend format/lint/types/units/Storybook/visual
-checks, and full-stack Playwright before publishing linux/amd64 GHCR images.
+**Release to the Mac mini** runs on pushes to main and manually. Its reusable
+verification job runs the full backend/PostgreSQL suite and frontend
+format/lint/types/units/Storybook/visual checks before publishing linux/amd64 GHCR
+images. Pull requests run the same verification separately; pushes to main do not
+trigger a duplicate standalone verification run. Full-stack Playwright runs
+separately every night at 02:37 UTC against the latest main revision, and can also
+be triggered manually. These end-to-end checks do not gate deployment.
 The deploy job checks main has not superseded its source revision. The shared
 `office-host-maintenance` concurrency group serializes setup, backups and releases.
 Do not run independent controllers concurrently outside Actions.

@@ -13,3 +13,7 @@ output "infrastructure_role_arn" {
 output "backup_role_arn" {
   value = aws_iam_role.workflow["backup"].arn
 }
+
+output "certificate_role_arn" {
+  value = aws_iam_role.workflow["certificate"].arn
+}

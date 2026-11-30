@@ -9,6 +9,7 @@ Direct dependency releases were resolved from the official [npm registry](https:
 | uv | 0.13.9 | [uv on PyPI](https://pypi.org/project/uv/) |
 | PostgreSQL | 19.0 | [Supported releases](https://www.postgresql.org/support/versioning/) |
 | Caddy | 2.11.9 | [Official releases](https://github.com/caddyserver/caddy/releases) |
+| Certbot Route 53 image | v5.10.0 | [Official Certbot release, verified 30 November 2026](https://github.com/certbot/certbot/releases/tag/v5.10.0) |
 | Playwright browser image | 1.65.1-noble | [Official Playwright Docker guidance](https://playwright.dev/docs/docker) |
 
 Dockerfiles pin runtime/tool versions; CI action references pin exact releases. Docker/Compose are host-provided; this implementation was verified with Docker 29.9.3 and Compose 5.7.0. Host installation/lifecycle automation belongs to deployment ticket 17.

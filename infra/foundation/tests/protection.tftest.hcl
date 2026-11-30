@@ -82,3 +82,20 @@ run "reject_wildcard_github_subject" {
   }
   expect_failures = [var.github_oidc_subject]
 }
+
+run "certificate_role_is_limited_to_acme_txt" {
+  command = plan
+
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.certificate.policy).Statement[2].Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsNormalizedRecordNames"] == ["_acme-challenge.coffee.example.com"] && jsondecode(aws_iam_role_policy.certificate.policy).Statement[2].Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsRecordTypes"] == ["TXT"]
+    error_message = "Certificate renewal must change only the application ACME TXT record."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.certificate.policy).Statement[2].Resource == ["arn:aws:route53:::hostedzone/Z0123456789TEST"]
+    error_message = "Certificate renewal must be limited to the existing hosted zone."
+  }
+  assert {
+    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.certificate.policy).Statement : alltrue([for a in s.Action : startswith(a, "route53:")])])
+    error_message = "Certificate renewal must not receive storage, IAM or compute permissions."
+  }
+}

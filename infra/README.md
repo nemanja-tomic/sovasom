@@ -27,6 +27,9 @@ enable encryption and native S3 lockfiles. Foundation state has no expiration
 rule. Neither GitHub role can read/write foundation state or alter retained
 infrastructure. Backup access covers `archives/*` only and permits transfer,
 not deletion. S3 lifecycle, owned by foundation, handles expiry after app teardown.
+The certificate workflow has its own OIDC role, limited to DNS zone discovery,
+change status reads and changes to the application hostname's ACME TXT record.
+It uses the existing zone and adds no compute or hosted-zone resources.
 
 ## Operator authentication
 

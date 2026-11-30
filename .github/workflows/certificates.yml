@@ -1,0 +1,44 @@
+name: Renew DNS TLS certificate
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: office-host-maintenance
+  cancel-in-progress: false
+jobs:
+  renew:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
+      DEPLOY_HOST: ${{ vars.BACKUP_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ vars.BACKUP_SSH_PORT || '22' }}
+      DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT }}
+      BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET_NAME }}
+      BACKUP_PREFIX: ${{ vars.BACKUP_PREFIX }}
+      DEPLOY_SSH_KEY: ${{ secrets.BACKUP_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.BACKUP_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: '0.13.9'
+      - uses: aws-actions/configure-aws-credentials@v6.3.1
+        with:
+          role-to-assume: ${{ vars.CERTIFICATE_ROLE_ARN }}
+          aws-region: eu-central-1
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-duration-seconds: 3600
+      - run: uv run --frozen python scripts/deploy-transport.py
+      - name: Renew with DNS validation and install through verified SSH
+        run: uv run --frozen python scripts/certificates.py --config "$RUNNER_TEMP/deploy.json" --hostname "$APP_HOSTNAME"
+      - name: Remove transport material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy-key" "$RUNNER_TEMP/deploy-hosts" "$RUNNER_TEMP/deploy.json"

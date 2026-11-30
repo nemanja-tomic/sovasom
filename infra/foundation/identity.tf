@@ -17,7 +17,7 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 resource "aws_iam_role" "workflow" {
-  for_each             = toset(["infrastructure", "backup"])
+  for_each             = toset(["infrastructure", "backup", "certificate"])
   name                 = "${var.name}-${each.key}"
   max_session_duration = 3600
   assume_role_policy = jsonencode({
@@ -113,6 +113,37 @@ resource "aws_iam_role_policy" "backup" {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
         Resource = ["${local.bucket_arns.backups}/archives/*"]
+      }
+    ]
+  })
+}
+
+# Certificate automation can change only this hostname's ACME TXT record.
+resource "aws_iam_role_policy" "certificate" {
+  name = "dns-certificate-validation"
+  role = aws_iam_role.workflow["certificate"].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["route53:ListHostedZones"]
+        Resource = ["*"]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["route53:GetChange"]
+        Resource = ["arn:aws:route53:::change/*"]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["route53:ChangeResourceRecordSets"]
+        Resource = ["arn:aws:route53:::hostedzone/${var.hosted_zone_id}"]
+        Condition = { "ForAllValues:StringEquals" = {
+          "route53:ChangeResourceRecordSetsNormalizedRecordNames" = ["_acme-challenge.${var.app_hostname}"]
+          "route53:ChangeResourceRecordSetsRecordTypes"           = ["TXT"]
+          "route53:ChangeResourceRecordSetsActions"               = ["UPSERT", "DELETE"]
+        } }
       }
     ]
   })

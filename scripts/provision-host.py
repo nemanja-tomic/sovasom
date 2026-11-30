@@ -27,6 +27,16 @@ def main():
     if info["NCPU"] < 2 or info["MemTotal"] < 4 * 1024**3:
         raise ValueError("Allocate at least two CPUs and 4 GiB to Desktop")
     values = json.load(sys.stdin)
+    if type(values.get("dns_tls", False)) is not bool:
+        raise ValueError("dns_tls must be a boolean")
+    ports = {
+        key: values.get(key, default)
+        for key, default in (("http_port", 80), ("https_port", 443), ("public_https_port", 443))
+    }
+    if any(type(port) is not int or not 1 <= port <= 65535 for port in ports.values()):
+        raise ValueError("Ports must be integers from 1 to 65535")
+    if ports["http_port"] == ports["https_port"]:
+        raise ValueError("HTTP and HTTPS host ports must differ")
     hostname = values["hostname"]
     if not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", hostname):
         raise ValueError("Public hostname required")
@@ -42,8 +52,19 @@ def main():
         secret.write_text(password)
     # Directory restricts host traversal; container UID 10001 must read the bind mount.
     secret.chmod(0o444)
+    public_port = ports["public_https_port"]
+    origin = f"https://{hostname}" + (f":{public_port}" if public_port != 443 else "")
+    tls_configuration = (
+        "tls /etc/caddy/tls/current/fullchain.pem /etc/caddy/tls/current/privkey.pem"
+        if values.get("dns_tls", False)
+        else ""
+    )
+    (root / "tls").mkdir(mode=0o700, exist_ok=True)
+    (root / "tls/served").mkdir(mode=0o700, exist_ok=True)
     (root / "runtime.env").write_text(
-        f"SITE_ADDRESS={hostname}\nPUBLIC_ORIGIN=https://{hostname}\n"
+        f"SITE_ADDRESS={hostname}\nPUBLIC_ORIGIN={origin}\n"
+        f"HTTP_PORT={ports['http_port']}\nHTTPS_PORT={ports['https_port']}\n"
+        f"TLS_CONFIGURATION={tls_configuration}\n"
     )
     if "bootstrap" in values and not (root / "active.json").exists():
         (root / "bootstrap.json").write_text(json.dumps(values["bootstrap"]))
