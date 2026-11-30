@@ -9,7 +9,19 @@ COPY alembic.ini ./
 COPY backend backend
 
 FROM base AS test
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        git=1:2.47.3-0+deb13u1 openssh-client=1:10.0p1-7+deb13u4 \
+    && rm -rf /var/lib/apt/lists/*
 RUN uv sync --frozen
+COPY scripts scripts
+COPY .github/workflows .github/workflows
+COPY .gitignore README.md ./
+# Operator tests exercise Git archives and ignored private inputs. Use synthetic
+# history rather than sending the checkout's real Git metadata into the image.
+RUN git init -q \
+    && git add . \
+    && git -c user.name='Test fixture' -c user.email='test@example.com' commit -qm 'Test fixture'
 CMD ["uv", "run", "--frozen", "pytest", "-q"]
 
 FROM base AS runtime
