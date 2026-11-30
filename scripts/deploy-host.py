@@ -264,6 +264,15 @@ def perform(args):
             case "pull":
                 host.pull(json.load(sys.stdin))
             case "stop":
+                try:
+                    run(["age", "--version"], stdout=subprocess.DEVNULL)
+                except OSError, subprocess.CalledProcessError:
+                    print(
+                        "Host preflight failed: age is unavailable. Install the pinned "
+                        "backup encryption tool before retrying; services were not stopped.",
+                        file=sys.stderr,
+                    )
+                    return 1
                 active = host.root / "active.json"
                 if active.exists() and json.loads(active.read_text())["release"] != host.release:
                     (host.root / "previous.json").write_bytes(active.read_bytes())

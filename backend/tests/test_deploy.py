@@ -42,6 +42,9 @@ if 'info' in sys.argv:
 """
     )
     docker.chmod(0o700)
+    age = tmp_path / "age"
+    age.write_text(f"#!{sys.executable}\nprint('v1.3.2')\n")
+    age.chmod(0o700)
 
     def run(operation, payload="", **env):
         return subprocess.run(
@@ -402,3 +405,20 @@ def test_host_configuration_identifies_failed_stage_without_exposing_inputs(tmp_
     if stage in {"source upload", "provisioning"}:
         assert "SSH operation failed: remote command or connection failed" in result.stderr
     assert "synthetic-private-input" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("tool_exists", [False, True])
+def test_missing_backup_tool_does_not_stop_services_or_enter_maintenance(
+    host, tmp_path, tool_exists
+):
+    run, root, log = host
+    age = tmp_path / "age"
+    age.write_text(f"#!{sys.executable}\nraise SystemExit(1)\n")
+    age.chmod(0o700)
+    if not tool_exists:
+        age.unlink()
+    result = run("stop", PATH=str(tmp_path))
+    assert result.returncode == 1
+    assert "preflight" in result.stderr.lower()
+    assert not (root / "maintenance").exists()
+    assert not log.exists()
