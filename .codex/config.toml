@@ -4,6 +4,9 @@ command = "npx"
 args = ["--yes", "@playwright/mcp@0.0.86", "--browser", "chrome", "--isolated"]
 startup_timeout_sec = 120
 
+[mcp_servers.playwright.tools.browser_click]
+approval_mode = "approve"
+
 [mcp_servers.chrome_devtools]
 command = "npx"
 args = ["--yes", "chrome-devtools-mcp@1.13.0", "--isolated", "--headless=false"]
