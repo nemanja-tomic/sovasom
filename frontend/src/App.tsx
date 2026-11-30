@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import { api, ApiError, type Identity } from './api';
+import { Button } from './design-system/Button';
+import { Postcard } from './design-system/Postcard';
+import { api, ApiError, type Handoff, type Identity } from './api';
+import { Profile } from './Profile';
 import { PasswordSetup } from './PasswordSetup';
 import { Colleagues } from './Colleagues';
 import { OfficeHome } from './OfficeHome';
@@ -13,6 +16,7 @@ type State = {
 };
 
 export function App() {
+  const [selfHandoff, setSelfHandoff] = useState<Handoff>();
   const [state, setState] = useState<State>({ page: 'loading' });
   useEffect(() => {
     if (state.page !== 'loading' && state.page !== 'home') return;
@@ -80,6 +84,30 @@ export function App() {
     setState({ page: 'signin' });
   }
 
+  if (selfHandoff)
+    return (
+      <main className="page">
+        <Postcard>
+          <div className="stack">
+            <h1>Private credential handoff</h1>
+            <p>
+              Your sessions have ended. Save this once-shown temporary password
+              privately before continuing. It expires in 24 hours and must be
+              replaced after signing in.
+            </p>
+            <p className="credential">{selfHandoff.temporary_password}</p>
+            <Button
+              onClick={() => {
+                setSelfHandoff(undefined);
+                setState({ page: 'signin' });
+              }}
+            >
+              I’ve saved it privately
+            </Button>
+          </div>
+        </Postcard>
+      </main>
+    );
   if (state.page === 'signin')
     return (
       <SignIn
@@ -114,10 +142,45 @@ export function App() {
         account={state.identity.account}
         onSignOut={signOut}
         notice={state.notice}
+        profile={
+          <Profile
+            account={state.identity.account}
+            saveName={async (name) => {
+              const account = await api.saveProfile(
+                state.identity!.csrf_token,
+                name,
+              );
+              setState((previous) => ({
+                ...previous,
+                identity: { ...state.identity!, account },
+              }));
+            }}
+            changePassword={async (current, password) => {
+              await api.changePassword(
+                state.identity!.csrf_token,
+                current,
+                password,
+              );
+              setState({
+                page: 'signin',
+                notice: 'Password changed. Please sign in.',
+              });
+            }}
+          />
+        }
         colleagues={
           state.identity.account.is_administrator ? (
             <Colleagues
               load={api.colleagues}
+              reset={async (id, email) => {
+                const result = await api.resetCredentials(
+                  state.identity!.csrf_token,
+                  id,
+                  email,
+                );
+                if (id === state.identity!.account.id) setSelfHandoff(result);
+                return result;
+              }}
               create={(values) =>
                 api.createColleague(state.identity!.csrf_token, values)
               }

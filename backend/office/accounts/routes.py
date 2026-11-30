@@ -2,13 +2,13 @@ import hashlib
 import secrets
 from datetime import timedelta
 
-from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from office.accounts.credentials import passwords
 from office.accounts.models import Account, LoginSession, Membership
 from office.accounts.profiles import account_profile
 
@@ -16,7 +16,6 @@ router = APIRouter(prefix="/api")
 SESSION_COOKIE = "__Host-office_session"
 CSRF_COOKIE = "__Host-office_csrf"
 LIFETIME = timedelta(days=30)
-passwords = PasswordHasher()
 # Equal-cost verification for unknown email addresses; no usable account credential.
 dummy_hash = passwords.hash(secrets.token_urlsafe(32))
 
@@ -226,6 +225,56 @@ def setup_password(
         .where(LoginSession.account_id == account.id)
         .values(revoked_at=request.app.state.now())
     )
+    db.commit()
+    for name in [SESSION_COOKIE, CSRF_COOKIE]:
+        cookie(response, name, "", 0)
+
+
+class DisplayName(BaseModel):
+    display_name: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/account/profile")
+def edit_profile(
+    values: DisplayName,
+    account: Account = Depends(office_member),
+    db: Session = Depends(database),
+):
+    name = values.display_name.strip()
+    if not name:
+        raise HTTPException(422, "Enter a display name.")
+    account.display_name = name
+    db.commit()
+    return account_profile(account, db)
+
+
+class PasswordChange(PersonalPassword):
+    current_password: str = Field(min_length=1, max_length=1024, repr=False)
+
+
+@router.post("/account/password", status_code=204)
+def change_password(
+    values: PasswordChange,
+    request: Request,
+    response: Response,
+    account: Account = Depends(office_member),
+    session: LoginSession = Depends(current_session),
+    db: Session = Depends(database),
+):
+    from office.accounts.credentials import lock_account, revoke_sessions
+
+    account = lock_account(db, account.id)
+    db.refresh(session)
+    if session.revoked_at:
+        raise HTTPException(401, "Please sign in again.")
+    try:
+        passwords.verify(account.password_hash, values.current_password)
+    except VerificationError:
+        raise HTTPException(401, "Current password is incorrect.") from None
+    if values.password == values.current_password:
+        raise HTTPException(422, "Choose a different new password.")
+    account.password_hash = passwords.hash(values.password)
+    revoke_sessions(db, account.id, request.app.state.now())
     db.commit()
     for name in [SESSION_COOKIE, CSRF_COOKIE]:
         cookie(response, name, "", 0)

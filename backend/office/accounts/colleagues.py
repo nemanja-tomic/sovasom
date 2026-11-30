@@ -12,18 +12,28 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from office.accounts.models import Account, Grant, Installation, Membership
+from office.accounts.models import Account, Grant, Installation, LoginSession, Membership
 from office.accounts.profiles import account_profile
-from office.accounts.routes import database, office_member, passwords
+from office.accounts.routes import current_session, database, office_member, passwords
 
 router = APIRouter(prefix="/api/office/colleagues")
 
 
 def administrator(
-    account: Annotated[Account, Depends(office_member)], db: Annotated[Session, Depends(database)]
+    request: Request,
+    account: Annotated[Account, Depends(office_member)],
+    db: Annotated[Session, Depends(database)],
+    session: Annotated[LoginSession, Depends(current_session)],
 ):
     # Serialize all grant mutations and recheck the actor after acquiring the lock.
     db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
+    db.refresh(session)
+    db.refresh(account)
+    membership = db.get(Membership, account.id)
+    if session.revoked_at or session.expires_at <= request.app.state.now() or not account.enabled:
+        raise HTTPException(401, "Please sign in again.")
+    if not membership or not membership.active or account.temporary_password_expires_at:
+        raise HTTPException(403, "Office access unavailable.")
     if not db.get(Grant, (account.id, "administrator")):
         raise HTTPException(403, "Only office administrators can manage colleagues.")
     return account
@@ -138,3 +148,41 @@ def permissions(
     assign_permissions(account_id, values, db)
     db.commit()
     return account_profile(account, db)
+
+
+class CredentialReset(BaseModel):
+    email: str | None = Field(default=None, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value):
+        return NewColleague.valid_email(value) if value is not None else None
+
+
+@router.post("/{account_id}/reset-credentials")
+def reset_credentials(
+    account_id: uuid.UUID,
+    values: CredentialReset,
+    request: Request,
+    actor: Annotated[Account, Depends(administrator)],
+    db: Annotated[Session, Depends(database)],
+):
+    from office.accounts.credentials import lock_account, temporary_credentials
+
+    account = lock_account(db, account_id)
+    membership = db.get(Membership, account_id)
+    if not account or not account.enabled or not membership or not membership.active:
+        raise HTTPException(404, "Colleague not found.")
+    if values.email is not None:
+        account.email = values.email
+    try:
+        temporary = temporary_credentials(db, account, request.app.state.now())
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "That email is already in use.") from None
+    return {
+        "colleague": account_profile(account, db),
+        "temporary_password": temporary,
+        "expires_at": account.temporary_password_expires_at,
+    }

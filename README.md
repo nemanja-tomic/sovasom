@@ -113,3 +113,29 @@ See [backup and recovery](docs/backup-recovery.md) for setup, manual retry,
 freshness checks, the migration gate and isolated restore instructions.
 
 Production delivery and pending host acceptance: [Mac mini releases and recovery](docs/mac-mini-deployment.md).
+
+### Recover a locked-out sole administrator
+
+Account holders can edit their display name and change their password in **Your
+profile**. Password changes sign out every device. For forgotten passwords or
+login-email corrections, ask an office administrator to confirm identity outside
+the app and use **Reset credentials** in Colleagues. Email is a login identifier;
+it does not establish mailbox verification. Resets preserve account identity and
+history, revoke all sessions and issue a once-shown temporary password expiring
+in 24 hours. The holder must replace it before entering the office.
+
+If the sole active administrator is locked out, a trusted operator with database
+access can run the separately named command from the configured backend runtime:
+
+```sh
+uv run --frozen python -m office.recover_administrator --email admin@example.com
+```
+
+Set `PYTHONPATH=backend` when running from a source checkout. The command requires
+an initialized installation and the existing sole active administrator's email;
+it cannot create an administrator or grant permissions. Confirm identity outside
+the app, privately hand over its once-shown temporary password, and keep its output
+out of logs, tickets and source control. It revokes all existing sessions and
+requires personal-password replacement within 24 hours. If multiple administrators
+remain, use another administrator's in-app reset. Bootstrap remains a no-op after
+initialization and cannot reset credentials.

@@ -45,6 +45,24 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  saveProfile: (csrf: string, display_name: string) =>
+    request<Account>('/account/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ display_name }),
+    }),
+  changePassword: (csrf: string, current_password: string, password: string) =>
+    request<void>('/account/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ current_password, password }),
+    }),
+  resetCredentials: (csrf: string, id: string, email?: string) =>
+    request<Handoff>(`/office/colleagues/${id}/reset-credentials`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ email }),
+    }),
   csrf: () => request<{ csrf_token: string }>('/auth/csrf'),
   colleagues: () => request<Account[]>('/office/colleagues'),
   createColleague: (

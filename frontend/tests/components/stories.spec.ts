@@ -178,3 +178,62 @@ test('@visual private credential handoff', async ({ page }) => {
     ),
   ).toBe(true);
 });
+
+test('profile saves a name and reports rejected credentials', async ({
+  page,
+}) => {
+  await page.goto('/iframe.html?id=office-profile--rejected&viewMode=story');
+  await page.getByLabel('Your display name').fill('Changed colleague');
+  await page.getByRole('button', { name: 'Save display name' }).click();
+  await expect(page.getByRole('status')).toHaveText('Display name saved.');
+  await page
+    .getByLabel('Current password')
+    .fill('incorrect synthetic password');
+  await page
+    .getByLabel('New password', { exact: true })
+    .fill('new synthetic password');
+  await page.getByLabel('Confirm new password').fill('new synthetic password');
+  await page.getByRole('button', { name: 'Change password' }).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'Current password is incorrect.',
+  );
+});
+test('administrator credential correction shows a private handoff', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=office-colleagues--credential-reset&viewMode=story',
+  );
+  await page
+    .getByLabel('Login email for Existing colleague')
+    .fill('corrected@example.com');
+  await page
+    .getByRole('button', { name: 'Reset credentials for Existing colleague' })
+    .click();
+  await expect(page.getByText('synthetic-reset-password')).toBeVisible();
+  await page.getByRole('button', { name: 'I’ve saved it privately' }).click();
+  await expect(page.getByText('synthetic-reset-password')).toHaveCount(0);
+});
+for (const story of [
+  'office-profile--default',
+  'office-colleagues--credential-reset',
+]) {
+  test(`@visual ${story}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+    await expect(
+      page.getByRole('heading', {
+        name: story.includes('profile')
+          ? 'Your profile'
+          : 'Colleagues and permissions',
+      }),
+    ).toBeVisible();
+    if (story.includes('colleagues'))
+      await expect(
+        page.getByText('existing@example.com', { exact: true }),
+      ).toBeVisible();
+    await expect(page).toHaveScreenshot(`${story}.png`, {
+      fullPage: true,
+      animations: 'disabled',
+    });
+  });
+}

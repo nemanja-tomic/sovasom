@@ -56,3 +56,19 @@ export const ConnectionError: StoryObj<typeof Colleagues> = {
     },
   },
 };
+export const CredentialReset: StoryObj<typeof Colleagues> = {
+  args: {
+    reset: async (_id, email) => ({
+      colleague: { ...person, email: email || person.email },
+      temporary_password: 'synthetic-reset-password',
+      expires_at: '2026-12-01T12:00:00Z',
+    }),
+  },
+};
+export const DuplicateCorrection: StoryObj<typeof Colleagues> = {
+  args: {
+    reset: async () => {
+      throw new Error('That email is already in use.');
+    },
+  },
+};

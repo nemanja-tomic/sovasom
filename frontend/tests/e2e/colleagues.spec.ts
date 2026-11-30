@@ -15,7 +15,7 @@ test('administrator hands off a credential and colleague sets a personal passwor
   await page
     .getByLabel('Display name', { exact: true })
     .fill('Browser colleague');
-  await page.getByLabel('Login email').fill(email);
+  await page.getByLabel('Login email', { exact: true }).fill(email);
   await page
     .getByRole('button', { name: 'Add colleague', exact: true })
     .click();

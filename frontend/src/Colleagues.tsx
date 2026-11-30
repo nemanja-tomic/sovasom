@@ -8,7 +8,9 @@ export function Colleagues({
   load,
   create,
   save,
+  reset,
 }: {
+  reset?: (id: string, email?: string) => Promise<Handoff>;
   load: () => Promise<Account[]>;
   create: (
     values: Permissions & { email: string; display_name: string },
@@ -123,7 +125,7 @@ export function Colleagues({
               required
               maxLength={100}
               pattern=".*\S.*"
-              disabled={pending}
+              disabled={pending || !!handoff}
             />
             <TextField
               label="Login email"
@@ -131,10 +133,14 @@ export function Colleagues({
               type="email"
               required
               maxLength={320}
-              disabled={pending}
+              disabled={pending || !!handoff}
             />
             <label>
-              <input type="checkbox" name="administrator" disabled={pending} />{' '}
+              <input
+                type="checkbox"
+                name="administrator"
+                disabled={pending || !!handoff}
+              />{' '}
               Office administrator
             </label>
             <p>
@@ -142,10 +148,14 @@ export function Colleagues({
               permissions.
             </p>
             <label>
-              <input type="checkbox" name="maintainer" disabled={pending} />{' '}
+              <input
+                type="checkbox"
+                name="maintainer"
+                disabled={pending || !!handoff}
+              />{' '}
               Menu maintainer
             </label>
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || !!handoff}>
               {pending ? 'Saving…' : 'Add colleague'}
             </Button>
           </form>
@@ -157,11 +167,60 @@ export function Colleagues({
           <div className="stack colleague-details">
             <h3>{person.display_name}</h3>
             <p>{person.email}</p>
+            {reset && (
+              <form
+                className="stack"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const email = String(
+                    new FormData(event.currentTarget).get('email'),
+                  );
+                  setPending(true);
+                  setError('');
+
+                  try {
+                    const result = await reset(person.id, email);
+                    setHandoff(result);
+                    setPeople((rows) =>
+                      rows.map((row) =>
+                        row.id === result.colleague.id ? result.colleague : row,
+                      ),
+                    );
+                  } catch (error) {
+                    setError(
+                      error instanceof Error
+                        ? error.message
+                        : 'Could not reset credentials.',
+                    );
+                  } finally {
+                    setPending(false);
+                  }
+                }}
+              >
+                <TextField
+                  label={`Login email for ${person.display_name}`}
+                  name="email"
+                  type="email"
+                  defaultValue={person.email}
+                  required
+                  maxLength={320}
+                  disabled={pending || !!handoff}
+                />
+                <p>
+                  Reset ends every session and issues a once-shown 24-hour
+                  temporary password. Confirm identity outside the app before
+                  handoff.
+                </p>
+                <Button type="submit" disabled={pending || !!handoff}>
+                  Reset credentials for {person.display_name}
+                </Button>
+              </form>
+            )}
             <label>
               <input
                 type="checkbox"
                 checked={person.is_administrator}
-                disabled={pending}
+                disabled={pending || !!handoff}
                 onChange={(event) =>
                   void update(person, {
                     is_administrator: event.target.checked,
@@ -174,7 +233,7 @@ export function Colleagues({
               <input
                 type="checkbox"
                 checked={person.is_menu_maintainer}
-                disabled={pending}
+                disabled={pending || !!handoff}
                 onChange={(event) =>
                   void update(person, {
                     is_menu_maintainer: event.target.checked,
