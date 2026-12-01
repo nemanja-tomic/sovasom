@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from office.accounts.models import Installation
+from office.requests.models import SubmittedRequest
 from office.runs.models import Run, RunCloseJob
 
 
@@ -21,10 +22,12 @@ def close_due_runs(db: Session, now: datetime, *, commit: bool = True) -> int:
     for job in jobs:
         run = db.scalar(select(Run).where(Run.id == job.run_id).with_for_update())
         if run and run.status == "accepting" and run.closes_at <= now:
-            # Requests are introduced in the next implementation slice. At this
-            # stage every run is request-free, so expiry cancels and frees the slot.
-            run.status = "cancelled"
-            run.ended_at = now
+            populated = db.scalar(
+                select(SubmittedRequest.id).where(SubmittedRequest.run_id == run.id).limit(1)
+            )
+            run.status = "shopping" if populated else "cancelled"
+            if not populated:
+                run.ended_at = now
         job.completed_at = now
     if jobs and commit:
         db.commit()

@@ -1,0 +1,35 @@
+"""Durable requests and immutable, server-priced request lines."""
+
+import uuid
+from decimal import Decimal
+
+from office.database import Base
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, Numeric, String, UniqueConstraint, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+
+
+class SubmittedRequest(Base):
+    __tablename__ = "requests"
+    __table_args__ = (UniqueConstraint("run_id", "account_id"),)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+
+
+class RequestLine(Base):
+    __tablename__ = "request_lines"
+    __table_args__ = (
+        CheckConstraint("quantity > 0"),
+        CheckConstraint("unit_price >= 0"),
+        CheckConstraint("coffee_choice IS NULL OR coffee_choice IN ('blend', 'specialty')"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("requests.id"))
+    item_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("menu_items.id"))
+    position: Mapped[int] = mapped_column(Integer)
+    shop: Mapped[str] = mapped_column(String(10))
+    name: Mapped[str] = mapped_column(String(100))
+    coffee_choice: Mapped[str | None] = mapped_column(String(10))
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    quantity: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(String(500), default="")

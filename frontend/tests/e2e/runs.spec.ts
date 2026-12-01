@@ -56,10 +56,10 @@ test('a colleague announces, shares, cancels and replaces the office run', async
   await page.getByRole('button', { name: 'Announce a 10-minute run' }).click();
   const active = page.locator('.active-run');
   await expect(active).toBeVisible();
-  await expect(active.locator('h3')).toHaveText(
+  await expect(active.locator('#active-run-title')).toHaveText(
     /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) (morning|afternoon|evening) — .+$/,
   );
-  const title = await active.locator('h3').innerText();
+  const title = await active.locator('#active-run-title').innerText();
   await expect(active.getByText('Runner: Test colleague')).toBeVisible();
   await expect(active.getByText(/\d{2}:\d{2}/)).toBeVisible();
   await expect(page.getByRole('status')).toContainText(

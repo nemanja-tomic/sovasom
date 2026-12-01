@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { RequestPanel, type RequestActions } from './RequestPanel';
+import { useEffect, useMemo, useState } from 'react';
 import { ApiError, type OfficeRun } from './api';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
@@ -7,6 +8,7 @@ const quickDurations = [5, 10, 15, 30];
 const belgrade = 'Europe/Belgrade';
 
 export type RunActions = {
+  requests?: (id: string) => RequestActions;
   load: () => Promise<OfficeRun | null>;
   announce: (minutes: number) => Promise<OfficeRun>;
   cancel: (id: string, reason?: string) => Promise<OfficeRun>;
@@ -65,6 +67,12 @@ export function RunsPanel({
       window.removeEventListener('online', refresh);
     };
   }, [actions]);
+
+  const requestRunId = run?.id;
+  const requestActions = useMemo(
+    () => (requestRunId ? actions.requests?.(requestRunId) : undefined),
+    [requestRunId, actions],
+  );
 
   const wholeMinutes = custom === '' ? undefined : Number(custom);
   const validCustom =
@@ -204,6 +212,13 @@ export function RunsPanel({
             </div>
           ) : (
             <p>Requests are closed. The runner is shopping.</p>
+          )}
+          {requestActions && (
+            <RequestPanel
+              key={run.id}
+              actions={requestActions}
+              locked={run.status !== 'accepting' || (!!now && remaining === 0)}
+            />
           )}
           {canCancel && !confirmCancel && (
             <Button variant="secondary" onClick={() => setConfirmCancel(true)}>

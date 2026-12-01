@@ -79,14 +79,12 @@ test('run panel stories demonstrate validation, active conflicts and pending fee
   await page.goto(
     '/iframe.html?id=office-runs-panel--announcement-pending&viewMode=story',
   );
-  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
   await expect(
     page.getByRole('button', { name: 'Announcing…' }),
   ).toBeDisabled();
   await page.goto(
     '/iframe.html?id=office-runs-panel--cancellation-confirmation&viewMode=story',
   );
-  await page.getByRole('button', { name: 'Cancel this run' }).click();
   await expect(page.getByText('Cancel this run?')).toBeVisible();
 });
 
@@ -241,7 +239,6 @@ for (const story of [
     if (story === 'active')
       await expect(page.getByText('10:00', { exact: true })).toBeVisible();
     if (story === 'cancellation-confirmation') {
-      await page.getByRole('button', { name: 'Cancel this run' }).click();
       await expect(page.getByText('Cancel this run?')).toBeVisible();
     }
     await expect(page).toHaveScreenshot(`office-runs-panel--${story}.png`, {

@@ -24,6 +24,12 @@ export function App() {
   const runActions = useMemo(
     () => ({
       load: api.activeRun,
+      requests: (id: string) => ({
+        menus: api.menus,
+        load: () => api.ownRequest(id),
+        submit: (lines: import('./api').RequestInput[]) =>
+          api.submitRequest(csrfToken!, id, lines),
+      }),
       announce: (minutes: number) => api.announceRun(csrfToken!, minutes),
       cancel: (id: string, reason?: string) =>
         api.cancelRun(csrfToken!, id, reason),

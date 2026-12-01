@@ -1,3 +1,14 @@
+export type RequestInput = {
+  item_id: string;
+  quantity: number;
+  coffee_choice: 'blend' | 'specialty' | null;
+  note: string;
+};
+export type RequestSummary = {
+  id: string;
+  lines: (RequestInput & { name: string; shop: string; unit_price: string })[];
+  estimated_total: string;
+};
 export type ItemValues = {
   name: string;
   kind: 'coffee' | 'other';
@@ -68,6 +79,14 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  ownRequest: (id: string) =>
+    request<RequestSummary | null>(`/office/runs/${id}/request`),
+  submitRequest: (csrf: string, id: string, lines: RequestInput[]) =>
+    request<RequestSummary>(`/office/runs/${id}/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ lines }),
+    }),
   activeRun: () => request<OfficeRun | null>('/office/runs/active'),
   announceRun: (csrf: string, duration_minutes: number) =>
     request<OfficeRun>('/office/runs', {
