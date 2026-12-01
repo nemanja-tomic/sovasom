@@ -1,6 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import userEvent from '@testing-library/user-event';
-import { within } from '@testing-library/react';
 import { ApiError } from './api';
 import { RunsPanel, type RunActions } from './RunsPanel';
 import type { OfficeRun } from './api';
@@ -52,21 +50,19 @@ export const Shopping: Story = {
   },
 };
 export const DurationValidation: Story = {
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent
-      .setup()
-      .type(canvas.getByLabelText('Custom minutes (1–180)'), '181');
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.type(
+      await canvas.findByLabelText('Custom minutes (1–180)'),
+      '181',
+    );
   },
 };
 export const CancellationConfirmation: Story = {
   args: { ...meta.args, actions: { ...actions, load: async () => run } },
-  play: async ({ canvasElement }) => {
-    await userEvent
-      .setup()
-      .click(
-        within(canvasElement).getByRole('button', { name: 'Cancel this run' }),
-      );
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Cancel this run' }),
+    );
   },
 };
 export const AnnouncementPending: Story = {
@@ -74,11 +70,10 @@ export const AnnouncementPending: Story = {
     ...meta.args,
     actions: { ...actions, announce: () => new Promise<OfficeRun>(() => {}) },
   },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent
-      .setup()
-      .click(canvas.getByRole('button', { name: 'Announce a 15-minute run' }));
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Announce a 15-minute run' }),
+    );
     await canvas.findByRole('button', { name: 'Announcing…' });
   },
 };
@@ -92,11 +87,10 @@ export const AnnouncementError: Story = {
       },
     },
   },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent
-      .setup()
-      .click(canvas.getByRole('button', { name: 'Announce a 15-minute run' }));
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Announce a 15-minute run' }),
+    );
     await canvas.findByRole('alert');
   },
 };

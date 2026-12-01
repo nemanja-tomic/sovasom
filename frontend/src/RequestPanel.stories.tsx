@@ -1,6 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { RequestPanel } from './RequestPanel';
 import type { RequestSummary, ShopMenu } from './api';
 
@@ -80,34 +78,34 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const Draft: Story = {};
 export const NotesAndChoices: Story = {
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const user = userEvent.setup();
-    await user.type(await canvas.findByLabelText('Note'), 'No sugar');
-    await user.click(canvas.getByRole('button', { name: 'Add line' }));
-    await user.selectOptions(canvas.getByLabelText('Coffee choice'), 'blend');
-    await user.click(canvas.getByRole('button', { name: 'Add line' }));
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.type(await canvas.findByLabelText('Note'), 'No sugar');
+    await userEvent.click(canvas.getByRole('button', { name: 'Add line' }));
+    await userEvent.selectOptions(
+      canvas.getByLabelText('Coffee choice'),
+      'blend',
+    );
+    await userEvent.click(canvas.getByRole('button', { name: 'Add line' }));
   },
 };
 export const Submitted: Story = {
   args: { actions: { ...meta.args.actions, load: async () => saved } },
 };
 export const Locked: Story = { args: { locked: true } };
-const submitDraft: NonNullable<Story['play']> = async ({ canvasElement }) => {
-  const canvas = within(canvasElement);
-  const user = userEvent.setup();
+const submitDraft: NonNullable<Story['play']> = async ({
+  canvas,
+  userEvent,
+}) => {
   await canvas.findByLabelText('Note');
-  await user.click(canvas.getByRole('button', { name: 'Add line' }));
-  await user.click(canvas.getByRole('button', { name: 'Submit request' }));
+  await userEvent.click(canvas.getByRole('button', { name: 'Add line' }));
+  await userEvent.click(canvas.getByRole('button', { name: 'Submit request' }));
 };
 export const Validation: Story = {
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const user = userEvent.setup();
+  play: async ({ canvas, userEvent }) => {
     const input = await canvas.findByLabelText('Quantity');
-    await user.clear(input);
-    await user.type(input, '0');
-    await user.click(canvas.getByRole('button', { name: 'Add line' }));
+    await userEvent.clear(input);
+    await userEvent.type(input, '0');
+    await userEvent.click(canvas.getByRole('button', { name: 'Add line' }));
   },
 };
 export const SubmissionError: Story = {

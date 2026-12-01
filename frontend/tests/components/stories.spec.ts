@@ -67,9 +67,7 @@ test('run panel stories demonstrate validation, active conflicts and pending fee
     await page.goto(
       `/iframe.html?id=office-runs-panel--${story}&viewMode=story`,
     );
-    if (story === 'duration-validation') {
-      await page.getByLabel('Custom minutes (1–180)').fill('181');
-    } else {
+    if (story === 'announcement-conflict') {
       await page
         .getByRole('button', { name: 'Announce a 15-minute run' })
         .click();
