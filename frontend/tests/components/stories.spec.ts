@@ -55,6 +55,41 @@ test('sign-out stories show pending and error feedback', async ({ page }) => {
   }
 });
 
+test('run panel stories demonstrate validation, active conflicts and pending feedback', async ({
+  page,
+}) => {
+  const states = [
+    ['duration-validation', 'Enter a whole number from 1 to 180.'],
+    ['announcement-error', 'Could not announce the run.'],
+    ['announcement-conflict', 'A colleague announced a run at the same time.'],
+  ];
+  for (const [story, message] of states) {
+    await page.goto(
+      `/iframe.html?id=office-runs-panel--${story}&viewMode=story`,
+    );
+    if (story === 'duration-validation') {
+      await page.getByLabel('Custom minutes (1–180)').fill('181');
+    } else {
+      await page
+        .getByRole('button', { name: 'Announce a 15-minute run' })
+        .click();
+    }
+    await expect(page.getByText(message, { exact: false })).toBeVisible();
+  }
+  await page.goto(
+    '/iframe.html?id=office-runs-panel--announcement-pending&viewMode=story',
+  );
+  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Announcing…' }),
+  ).toBeDisabled();
+  await page.goto(
+    '/iframe.html?id=office-runs-panel--cancellation-confirmation&viewMode=story',
+  );
+  await page.getByRole('button', { name: 'Cancel this run' }).click();
+  await expect(page.getByText('Cancel this run?')).toBeVisible();
+});
+
 test('the app renders its authentication, access and connection states', async ({
   page,
 }) => {
@@ -81,6 +116,10 @@ for (const story of [
   test(`@visual ${story}`, async ({ page }) => {
     await page.goto(`/iframe.html?id=${story}&viewMode=story`);
     await expect(page.locator('#storybook-root')).not.toBeEmpty();
+    if (story.startsWith('office-home--'))
+      await expect(
+        page.getByRole('heading', { name: 'No active run' }),
+      ).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot(`${story}.png`, {
       fullPage: true,
@@ -178,6 +217,44 @@ test('@visual private credential handoff', async ({ page }) => {
     ),
   ).toBe(true);
 });
+
+for (const story of [
+  'empty',
+  'active',
+  'shopping',
+  'cancellation-confirmation',
+]) {
+  test(`@visual runs panel ${story}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
+    await page.goto(
+      `/iframe.html?id=office-runs-panel--${story}&viewMode=story`,
+    );
+    await expect(page.locator('#storybook-root')).not.toBeEmpty();
+    if (story === 'empty')
+      await expect(
+        page.getByRole('heading', { name: 'No active run' }),
+      ).toBeVisible();
+    if (story === 'active' || story === 'shopping')
+      await expect(
+        page.getByRole('heading', { name: 'The Caffeinated Crumb Expedition' }),
+      ).toBeVisible();
+    if (story === 'active')
+      await expect(page.getByText('10:00', { exact: true })).toBeVisible();
+    if (story === 'cancellation-confirmation') {
+      await page.getByRole('button', { name: 'Cancel this run' }).click();
+      await expect(page.getByText('Cancel this run?')).toBeVisible();
+    }
+    await expect(page).toHaveScreenshot(`office-runs-panel--${story}.png`, {
+      fullPage: true,
+      animations: 'disabled',
+    });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+  });
+}
 
 test('profile saves a name and reports rejected credentials', async ({
   page,

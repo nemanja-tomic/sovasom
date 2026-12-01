@@ -9,6 +9,17 @@ export type ItemValues = {
 };
 export type MenuItem = ItemValues & { id: string; position: number };
 export type ShopMenu = { id: string; name: string; items: MenuItem[] };
+export type OfficeRun = {
+  id: string;
+  runner_id: string;
+  runner_name: string;
+  title: string;
+  status: 'accepting' | 'shopping' | 'collected' | 'cancelled';
+  created_at: string;
+  closes_at: string;
+  duration_minutes: number;
+  cancelled_reason: string | null;
+};
 
 export type Account = {
   id: string;
@@ -57,6 +68,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  activeRun: () => request<OfficeRun | null>('/office/runs/active'),
+  announceRun: (csrf: string, duration_minutes: number) =>
+    request<OfficeRun>('/office/runs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ duration_minutes }),
+    }),
+  cancelRun: (csrf: string, id: string, reason?: string) =>
+    request<OfficeRun>(`/office/runs/${id}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ reason: reason || null }),
+    }),
   menus: () => request<ShopMenu[]>('/office/menus'),
   saveMenuItem: (
     csrf: string,

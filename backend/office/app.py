@@ -11,6 +11,8 @@ from office.accounts.routes import CSRF_COOKIE, router
 from office.config import Settings
 from office.database import session_factory
 from office.menus.routes import router as menus_router
+from office.runs import models as run_models  # noqa: F401
+from office.runs.routes import router as runs_router
 
 
 def create_app(settings: Settings | None = None, clock=None) -> FastAPI:
@@ -47,4 +49,5 @@ def create_app(settings: Settings | None = None, clock=None) -> FastAPI:
     app.include_router(router)
     app.include_router(colleagues_router)
     app.include_router(menus_router)
+    app.include_router(runs_router)
     return app

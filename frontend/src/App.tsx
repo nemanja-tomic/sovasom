@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
 import { api, ApiError, type Handoff, type Identity } from './api';
@@ -9,6 +9,7 @@ import { Colleagues } from './Colleagues';
 import { OfficeHome } from './OfficeHome';
 import { ScreenMessage } from './ScreenMessage';
 import { SignIn } from './SignIn';
+import { RunsPanel } from './RunsPanel';
 
 type State = {
   page: 'loading' | 'signin' | 'home' | 'denied' | 'error' | 'setup';
@@ -19,6 +20,16 @@ type State = {
 export function App() {
   const [selfHandoff, setSelfHandoff] = useState<Handoff>();
   const [state, setState] = useState<State>({ page: 'loading' });
+  const csrfToken = state.identity?.csrf_token;
+  const runActions = useMemo(
+    () => ({
+      load: api.activeRun,
+      announce: (minutes: number) => api.announceRun(csrfToken!, minutes),
+      cancel: (id: string, reason?: string) =>
+        api.cancelRun(csrfToken!, id, reason),
+    }),
+    [csrfToken],
+  );
   useEffect(() => {
     if (state.page !== 'loading' && state.page !== 'home') return;
     let live = true;
@@ -141,6 +152,13 @@ export function App() {
     return (
       <OfficeHome
         account={state.identity.account}
+        runs={
+          <RunsPanel
+            accountId={state.identity.account.id}
+            administrator={state.identity.account.is_administrator}
+            actions={runActions}
+          />
+        }
         onSignOut={signOut}
         notice={state.notice}
         menus={

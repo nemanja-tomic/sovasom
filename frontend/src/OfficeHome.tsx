@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react';
 import type { Account } from './api';
 import { Brand } from './Brand';
 import { Button } from './design-system/Button';
-import { Postcard } from './design-system/Postcard';
 
 export function OfficeHome({
   account,
@@ -11,6 +10,7 @@ export function OfficeHome({
   colleagues,
   profile,
   menus,
+  runs,
 }: {
   account: Account;
   onSignOut: () => Promise<void>;
@@ -18,6 +18,7 @@ export function OfficeHome({
   colleagues?: ReactNode;
   profile?: ReactNode;
   menus?: ReactNode;
+  runs: ReactNode;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -62,19 +63,7 @@ export function OfficeHome({
               {error}
             </p>
           )}
-          <Postcard className="empty-state" aria-labelledby="empty-title">
-            <div className="copy stack">
-              <p className="eyebrow">Room for something good</p>
-              <h2 id="empty-title">No runs yet.</h2>
-              <p>
-                When a colleague announces a coffee and bakery run, it will
-                appear here. A little something to look forward to.
-              </p>
-            </div>
-            <div className="postmark" aria-hidden="true">
-              OFFICE POST<span>✳</span>GOOD COMPANY
-            </div>
-          </Postcard>
+          {runs}
         </div>
         {menus}
         {profile}

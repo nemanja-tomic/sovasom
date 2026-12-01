@@ -30,9 +30,11 @@ test('a colleague can sign in, reload and sign out', async ({
   expect(faviconResponse.headers()['content-type']).toContain('image/svg+xml');
 
   await expect(
-    page.getByRole('heading', { name: 'No runs yet.' }),
+    page.getByRole('heading', { name: 'No active run' }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: /announce/i })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: /announce a 15-minute run/i }),
+  ).toBeVisible();
   const cookies = await context.cookies();
   const session = cookies.find(
     (cookie) => cookie.name === '__Host-office_session',

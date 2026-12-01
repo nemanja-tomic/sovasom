@@ -1,8 +1,8 @@
 # Out & About
 
-A private office home for coffee and bakery trips. It supports runtime office setup, sign-in, persistent sessions, administrator-created colleagues and separate administrator/menu-maintainer permissions. Run announcement arrives in a later slice.
+A private office home for coffee and bakery trips. It supports runtime office setup, sign-in, persistent sessions, administrator-created colleagues, separate administrator/menu-maintainer permissions, and a shared active run for office orders.
 
-The modular FastAPI application lives in `backend/office` (accounts/access first), with SQLAlchemy and schema-only Alembic migrations. `frontend/src/design-system` owns Postcard Club tokens and accessible primitives; React 19/Vite builds the SPA. Caddy serves the build and the same-origin `/api` proxy. PostgreSQL has persistent storage and no published port. A worker will use the backend image when durable work is introduced.
+The modular FastAPI application lives in `backend/office`, with SQLAlchemy and schema-only Alembic migrations. `frontend/src/design-system` owns Postcard Club tokens and accessible primitives; React 19/Vite builds the SPA. Caddy serves the build and the same-origin `/api` proxy. PostgreSQL has persistent storage and no published port. The worker uses the backend image and PostgreSQL-backed due work for run closing and restart recovery.
 
 ## Onboarding
 

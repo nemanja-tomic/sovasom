@@ -32,6 +32,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+  worker:
+    image: ${BACKEND_IMAGE:?Digest required}
+    platform: linux/amd64
+    restart: unless-stopped
+    command: ["uv", "run", "--frozen", "--no-dev", "python", "-m", "office.runs.worker"]
+    environment:
+      DATABASE_PASSWORD_FILE: /run/secrets/database_password
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?HTTPS origin required}
+    secrets: [database_password]
+    networks: [data]
+    depends_on:
+      db: {condition: service_healthy}
   web:
     image: ${WEB_IMAGE:?Digest required}
     platform: linux/amd64

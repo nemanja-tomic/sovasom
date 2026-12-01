@@ -262,7 +262,7 @@ class TestStack:
             self.env["PERSISTENCE_PHASE"] = "save"
             self.browser(args, ["--grep", "service restart"])
             self.run("docker", "compose", "restart", "db", "backend")
-            self.run("docker", "compose", "up", "-d", "--wait", "backend", "web")
+            self.run("docker", "compose", "up", "-d", "--wait", "backend", "web", "worker")
             self.env["PERSISTENCE_PHASE"] = "restore"
             self.browser(args, ["--grep", "service restart"])
 

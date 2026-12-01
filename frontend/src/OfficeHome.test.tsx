@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { OfficeHome } from './OfficeHome';
+import { RunsPanel } from './RunsPanel';
 
 const account = {
   id: 'synthetic',
@@ -11,13 +12,35 @@ const account = {
   is_menu_maintainer: false,
 };
 
-test('the empty office has no nonworking run action', () => {
-  render(<OfficeHome account={account} onSignOut={async () => {}} />);
+test('the empty office offers a working run announcement action', async () => {
+  render(
+    <OfficeHome
+      account={account}
+      onSignOut={async () => {}}
+      runs={
+        <RunsPanel
+          accountId={account.id}
+          administrator={false}
+          actions={{
+            load: async () => null,
+            announce: async () => {
+              throw new Error('test action');
+            },
+            cancel: async () => {
+              throw new Error('test action');
+            },
+          }}
+        />
+      }
+    />,
+  );
   expect(screen.getByRole('heading', { name: 'Office runs' })).toBeVisible();
-  expect(screen.getByRole('heading', { name: 'No runs yet.' })).toBeVisible();
   expect(
-    screen.queryByRole('button', { name: /announce/i }),
-  ).not.toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'No active run' }),
+  ).toBeVisible();
+  expect(
+    await screen.findByRole('button', { name: /announce a 15-minute run/i }),
+  ).toBeVisible();
 });
 
 test('sign-out failure leaves a useful retry action', async () => {
@@ -27,6 +50,7 @@ test('sign-out failure leaves a useful retry action', async () => {
       onSignOut={async () => {
         throw new Error('offline');
       }}
+      runs={<p>No active run</p>}
     />,
   );
   await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));

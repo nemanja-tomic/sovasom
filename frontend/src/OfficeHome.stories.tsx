@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { OfficeHome } from './OfficeHome';
+import { RunsPanel } from './RunsPanel';
 
 export default {
   title: 'Office/Home',
@@ -13,6 +14,21 @@ export default {
       is_menu_maintainer: true,
     },
     onSignOut: async () => {},
+    runs: (
+      <RunsPanel
+        accountId="synthetic-story"
+        administrator
+        actions={{
+          load: async () => null,
+          announce: async () => {
+            throw new Error('Story action');
+          },
+          cancel: async () => {
+            throw new Error('Story action');
+          },
+        }}
+      />
+    ),
   },
 } satisfies Meta<typeof OfficeHome>;
 type Story = StoryObj<typeof OfficeHome>;

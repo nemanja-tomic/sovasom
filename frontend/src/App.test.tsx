@@ -57,6 +57,7 @@ it('preserves a self-reset handoff when focus refresh denies the revoked session
           { status: 401 },
         );
       if (input.endsWith('/menus')) return Response.json([]);
+      if (input.endsWith('/runs/active')) return Response.json(null);
       if (input.endsWith('/colleagues')) return Response.json([account]);
       if (input.endsWith('/home'))
         return Response.json({ active_run: null, history: [] });

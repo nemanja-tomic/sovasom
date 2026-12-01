@@ -42,6 +42,19 @@ services:
     networks: [edge]
     depends_on:
       backend: {condition: service_healthy}
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+      target: runtime
+    restart: unless-stopped
+    command: ["uv", "run", "--frozen", "--no-dev", "python", "-m", "office.runs.worker"]
+    environment:
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in .env}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN to the public HTTPS origin}
+    networks: [data]
+    depends_on:
+      db: {condition: service_healthy}
   backend-tests:
     profiles: [test]
     build:

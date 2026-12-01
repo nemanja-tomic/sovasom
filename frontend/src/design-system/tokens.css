@@ -309,6 +309,126 @@ input[type='checkbox'] {
 .menus {
   margin-top: var(--space-5);
 }
+
+.runs-panel {
+  margin: var(--space-4) 0;
+}
+.run-section-heading h2 {
+  margin-top: var(--space-1);
+}
+.empty-run,
+.active-run {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-3);
+  background: var(--lavender);
+}
+.empty-run > .stack,
+.active-run > * {
+  min-width: 0;
+}
+.run-stamp {
+  display: grid;
+  place-content: center;
+  width: 108px;
+  aspect-ratio: 1;
+  border: 2px dashed var(--ink);
+  border-radius: 50%;
+  background: var(--green);
+  text-align: center;
+  font-size: 1.8rem;
+  line-height: 1.4;
+  transform: rotate(-8deg);
+}
+.duration-picker,
+.run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.duration-picker button {
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  border: var(--border);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 800;
+}
+.duration-picker button[aria-pressed='true'] {
+  color: white;
+  background: var(--plum);
+}
+.duration-custom {
+  max-width: 15rem;
+}
+.duration-custom input,
+.cancel-confirmation input {
+  min-width: 0;
+  width: 100%;
+  min-height: 48px;
+  padding: 0.7rem 0.9rem;
+  border: var(--border);
+  border-radius: 12px;
+  background: #fffcf6;
+  color: var(--ink);
+  font: inherit;
+}
+.active-run {
+  grid-template-columns: 1fr;
+  align-items: start;
+  background: var(--green);
+}
+.active-run h3 {
+  font-size: clamp(1.7rem, 4vw, 2.7rem);
+  line-height: 1.1;
+}
+.run-status {
+  justify-self: start;
+  padding: 0.5rem 0.85rem;
+  border: var(--border);
+  border-radius: 999px;
+  background: var(--peach);
+  font-size: 0.85rem;
+  font-weight: 900;
+}
+.run-status span {
+  margin-right: 0.35rem;
+}
+.run-date {
+  color: var(--muted);
+}
+.run-deadline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  border-top: 2px dashed var(--ink);
+  border-bottom: 2px dashed var(--ink);
+}
+.run-deadline div {
+  display: grid;
+  gap: 0.3rem;
+}
+.run-deadline strong {
+  font-size: 1.6rem;
+}
+.cancel-confirmation {
+  padding: var(--space-2);
+  border: var(--border);
+  border-radius: 16px;
+  background: var(--paper);
+}
+@media (max-width: 600px) {
+  .empty-run {
+    grid-template-columns: 1fr;
+  }
+  .run-stamp {
+    width: 82px;
+    justify-self: end;
+  }
+}
 .menu-heading,
 .menu-actions {
   display: flex;

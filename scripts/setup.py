@@ -48,7 +48,7 @@ def main():
             # The failed command already reported its cause; preserve its status.
             raise SystemExit(error.returncode) from None
 
-    compose("build", "backend", "web")
+    compose("build", "backend", "web", "worker")
     compose("up", "-d", "--wait", "db")
     if not args.backup_gated:
         probe = subprocess.run(
@@ -89,7 +89,7 @@ def main():
     for key in initial_keys:
         if key in values:
             unset_key(path, key)
-    compose("up", "-d", "--wait", "backend", "web")
+    compose("up", "-d", "--wait", "backend", "web", "worker")
 
 
 if __name__ == "__main__":
