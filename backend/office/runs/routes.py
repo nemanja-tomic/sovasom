@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from office.accounts.models import Account, Grant
 from office.accounts.routes import database, locked_office_member, office_member
-from office.runs.lifecycle import close_due_runs
+from office.runs.details import request_rows, retained_requests, shopping_list
+from office.runs.lifecycle import close_due_runs, close_requests
 from office.runs.models import Run, RunCloseJob
 
 router = APIRouter(prefix="/api/office/runs")
@@ -23,8 +24,16 @@ class Announcement(BaseModel):
     duration_minutes: int = Field(ge=1, le=180, strict=True)
 
 
-class Cancellation(BaseModel):
+class RunRevision(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1, strict=True)
+
+
+class DeadlineChange(Announcement, RunRevision):
+    pass
+
+
+class Cancellation(RunRevision):
     reason: str | None = Field(default=None, max_length=500)
 
     @field_validator("reason")
@@ -47,16 +56,20 @@ def serialize_run(run: Run, db: Session):
         "created_at": run.created_at.isoformat(),
         "closes_at": run.closes_at.isoformat(),
         "duration_minutes": run.duration_minutes,
+        "revision": run.revision,
         "cancelled_reason": run.cancelled_reason,
+        "ended_at": run.ended_at.isoformat() if run.ended_at else None,
     }
 
 
+def runner_shopping_list(db, run, actor):
+    if run.status == "shopping" and actor.id == run.runner_id:
+        return shopping_list(request_rows(db, run.id))
+    return None
+
+
 def active_runs_query():
-    return (
-        select(Run)
-        .where(Run.status.in_(["accepting", "shopping"]))
-        .order_by(Run.created_at)
-    )
+    return select(Run).where(Run.status.in_(["accepting", "shopping"])).order_by(Run.created_at)
 
 
 def generated_title(now):
@@ -135,12 +148,101 @@ def announce(
 @router.get("/active")
 def active_run(
     request: Request,
-    actor: Annotated[Account, Depends(office_member)],
+    actor: Annotated[Account, Depends(locked_office_member)],
     db: Annotated[Session, Depends(database)],
 ):
-    close_due_runs(db, request.app.state.now())
+    close_due_runs(db, request.app.state.now(), commit=False)
     run = db.scalar(active_runs_query())
-    return serialize_run(run, db) if run else None
+    result = None
+    if run:
+        result = serialize_run(run, db)
+        shopping = runner_shopping_list(db, run, actor)
+        if shopping is not None:
+            result["shopping"] = shopping
+    db.commit()
+    return result
+
+
+def require_run(db, request, actor, run_id, revision, *, required_status=None, allow_admin=False):
+    # The membership dependency already holds the office lock shared by requests and the worker.
+    now = request.app.state.now()
+    close_due_runs(db, now, commit=False)
+    run = db.get(Run, run_id)
+    if not run:
+        db.commit()
+        raise HTTPException(404, "This run could not be found.")
+    administrator = allow_admin and db.get(Grant, (actor.id, "administrator")) is not None
+    if actor.id != run.runner_id and not administrator:
+        db.commit()
+        permission = "the runner or an office administrator" if allow_admin else "the runner"
+        raise HTTPException(403, f"Only {permission} can take this action.")
+    if run.status in {"cancelled", "collected"}:
+        db.commit()
+        raise HTTPException(409, "This run has already ended. Refresh to see the latest state.")
+    if run.revision != revision:
+        db.commit()
+        raise HTTPException(409, "This run changed. Review the latest state and try again.")
+    if required_status and run.status != required_status:
+        db.commit()
+        messages = {
+            "accepting": "Requests are closed for this run.",
+            "shopping": "Close requests before marking the run collected.",
+        }
+        raise HTTPException(409, messages[required_status])
+    return run, now
+
+
+def close_job(db, run_id):
+    return db.scalar(select(RunCloseJob).where(RunCloseJob.run_id == run_id))
+
+
+@router.put("/{run_id}/deadline")
+def change_deadline(
+    run_id: UUID,
+    values: DeadlineChange,
+    request: Request,
+    actor: Annotated[Account, Depends(locked_office_member)],
+    db: Annotated[Session, Depends(database)],
+):
+    run, now = require_run(db, request, actor, run_id, values.revision, required_status="accepting")
+    run.closes_at = now + timedelta(minutes=values.duration_minutes)
+    run.duration_minutes = values.duration_minutes
+    run.revision += 1
+    close_job(db, run.id).due_at = run.closes_at
+    db.commit()
+    return serialize_run(run, db)
+
+
+@router.post("/{run_id}/close")
+def close_run(
+    run_id: UUID,
+    values: RunRevision,
+    request: Request,
+    actor: Annotated[Account, Depends(locked_office_member)],
+    db: Annotated[Session, Depends(database)],
+):
+    run, now = require_run(db, request, actor, run_id, values.revision, required_status="accepting")
+    run.closes_at = now
+    close_requests(db, run, now)
+    close_job(db, run.id).completed_at = now
+    db.commit()
+    return serialize_run(run, db)
+
+
+@router.post("/{run_id}/collect")
+def collect_run(
+    run_id: UUID,
+    values: RunRevision,
+    request: Request,
+    actor: Annotated[Account, Depends(locked_office_member)],
+    db: Annotated[Session, Depends(database)],
+):
+    run, now = require_run(db, request, actor, run_id, values.revision, required_status="shopping")
+    run.status = "collected"
+    run.ended_at = now
+    run.revision += 1
+    db.commit()
+    return serialize_run(run, db)
 
 
 @router.post("/{run_id}/cancel")
@@ -151,20 +253,13 @@ def cancel_run(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Annotated[Session, Depends(database)],
 ):
-    now = request.app.state.now()
-    close_due_runs(db, now, commit=False)
-    run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
-    if not run or run.status not in {"accepting", "shopping"}:
-        db.commit()
-        raise HTTPException(409, "This run has already ended. Refresh to see the latest state.")
-    administrator = db.get(Grant, (actor.id, "administrator")) is not None
-    if actor.id != run.runner_id and not administrator:
-        raise HTTPException(403, "Only the runner or an office administrator can cancel this run.")
+    run, now = require_run(db, request, actor, run_id, values.revision, allow_admin=True)
     run.status = "cancelled"
     run.cancelled_reason = values.reason
     run.ended_at = now
-    job = db.scalar(select(RunCloseJob).where(RunCloseJob.run_id == run.id))
-    if job:
+    run.revision += 1
+    job = close_job(db, run.id)
+    if job and job.completed_at is None:
         job.completed_at = now
     db.commit()
     return serialize_run(run, db)
@@ -182,3 +277,26 @@ def history(
         .limit(10)
     )
     return [serialize_run(run, db) for run in runs]
+
+
+@router.get("/{run_id}")
+def run_detail(
+    run_id: UUID,
+    request: Request,
+    actor: Annotated[Account, Depends(locked_office_member)],
+    db: Annotated[Session, Depends(database)],
+):
+    close_due_runs(db, request.app.state.now(), commit=False)
+    run = db.get(Run, run_id)
+    if not run:
+        db.commit()
+        raise HTTPException(404, "This run could not be found.")
+    detail = {
+        "run": serialize_run(run, db),
+        "shopping": runner_shopping_list(db, run, actor),
+        "requests": retained_requests(request_rows(db, run.id))
+        if run.status in {"collected", "cancelled"}
+        else None,
+    }
+    db.commit()
+    return detail

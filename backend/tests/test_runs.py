@@ -133,7 +133,7 @@ def test_cancel_requires_runner_and_confirmation_action_keeps_record(office):
     created = client.post("/api/office/runs", json={"duration_minutes": 15}, headers=headers)
     cancelled = client.post(
         f"/api/office/runs/{created.json()['id']}/cancel",
-        json={"reason": "Plans changed"},
+        json={"revision": created.json()["revision"], "reason": "Plans changed"},
         headers=headers,
     )
     assert cancelled.status_code == 200
@@ -190,7 +190,7 @@ def test_any_member_can_announce_and_administrator_can_cancel(office):
         assert run.status_code == 201
         cancelled = admin.post(
             f"/api/office/runs/{run.json()['id']}/cancel",
-            json={"reason": None},
+            json={"revision": run.json()["revision"], "reason": None},
             headers=admin_headers,
         )
         assert cancelled.status_code == 200

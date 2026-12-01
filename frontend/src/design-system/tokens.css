@@ -364,7 +364,7 @@ input[type='checkbox'] {
   max-width: 15rem;
 }
 .duration-custom input,
-.cancel-confirmation input {
+.run-action-form input {
   min-width: 0;
   width: 100%;
   min-height: 48px;
@@ -414,11 +414,51 @@ input[type='checkbox'] {
 .run-deadline strong {
   font-size: 1.6rem;
 }
-.cancel-confirmation {
+.run-action-form {
   padding: var(--space-2);
   border: var(--border);
   border-radius: 16px;
   background: var(--paper);
+}
+.run-shop {
+  min-width: 0;
+  padding: var(--space-2);
+  border: var(--border);
+  border-radius: 16px;
+  background: var(--paper);
+  overflow-wrap: anywhere;
+}
+.shopping-list h4,
+.shopping-list h5 {
+  margin: 0;
+}
+.shopping-list .run-shop {
+  gap: var(--space-1);
+}
+.shopping-list .run-lines {
+  padding: 0;
+  list-style: none;
+}
+.run-lines {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+}
+.run-lines > li + li {
+  margin-top: var(--space-1);
+}
+.run-shop summary {
+  cursor: pointer;
+  padding-block: var(--space-1);
+}
+.run-line-note {
+  display: block;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.terminal-run a {
+  justify-self: start;
+  color: var(--plum);
+  font-weight: 700;
 }
 @media (max-width: 600px) {
   .empty-run {

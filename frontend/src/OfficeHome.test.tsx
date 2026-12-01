@@ -4,6 +4,10 @@ import { expect, test } from 'vitest';
 import { OfficeHome } from './OfficeHome';
 import { RunsPanel } from './RunsPanel';
 
+const unavailable = async () => {
+  throw new Error('Action unavailable');
+};
+
 const account = {
   id: 'synthetic',
   display_name: 'Test colleague',
@@ -23,12 +27,12 @@ test('the empty office offers a working run announcement action', async () => {
           administrator={false}
           actions={{
             load: async () => null,
-            announce: async () => {
-              throw new Error('test action');
-            },
-            cancel: async () => {
-              throw new Error('test action');
-            },
+            announce: unavailable,
+            cancel: unavailable,
+            detail: unavailable,
+            changeDeadline: unavailable,
+            close: unavailable,
+            collect: unavailable,
           }}
         />
       }

@@ -33,6 +33,19 @@ export type ItemValues = {
 };
 export type MenuItem = ItemValues & { id: string; position: number };
 export type ShopMenu = { id: string; name: string; items: MenuItem[] };
+type RequestLineDetails = Pick<
+  SavedRequestLine,
+  'shop' | 'name' | 'coffee_choice' | 'note' | 'quantity'
+>;
+export type ShoppingGroup = RequestLineDetails & {
+  item_id: string;
+  contributions: {
+    request_id: string;
+    name: string;
+    quantity: number;
+    submitted_names: Record<string, number>;
+  }[];
+};
 export type OfficeRun = {
   id: string;
   runner_id: string;
@@ -42,7 +55,21 @@ export type OfficeRun = {
   created_at: string;
   closes_at: string;
   duration_minutes: number;
+  revision: number;
   cancelled_reason: string | null;
+  ended_at: string | null;
+  shopping?: ShoppingGroup[];
+};
+export type RunDetail = {
+  run: OfficeRun;
+  shopping: ShoppingGroup[] | null;
+  requests:
+    | {
+        id: string;
+        name: string;
+        lines: (RequestLineDetails & { id: string; unit_price: string })[];
+      }[]
+    | null;
 };
 
 export type Account = {
@@ -91,6 +118,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
+function changeRun(
+  csrf: string,
+  run: OfficeRun,
+  action: 'deadline' | 'close' | 'cancel' | 'collect',
+  values = {},
+) {
+  return request<OfficeRun>(`/office/runs/${run.id}/${action}`, {
+    method: action === 'deadline' ? 'PUT' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+    body: JSON.stringify({ revision: run.revision, ...values }),
+  });
+}
+
 export const api = {
   ownRequest: (id: string) =>
     request<RequestSummary | null>(`/office/runs/${id}/request`),
@@ -117,18 +157,20 @@ export const api = {
       { method: 'DELETE', headers: { 'X-CSRF-Token': csrf } },
     ),
   activeRun: () => request<OfficeRun | null>('/office/runs/active'),
+  runDetail: (id: string) =>
+    request<RunDetail>(`/office/runs/${encodeURIComponent(id)}`),
   announceRun: (csrf: string, duration_minutes: number) =>
     request<OfficeRun>('/office/runs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: JSON.stringify({ duration_minutes }),
     }),
-  cancelRun: (csrf: string, id: string, reason?: string) =>
-    request<OfficeRun>(`/office/runs/${id}/cancel`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-      body: JSON.stringify({ reason: reason || null }),
-    }),
+  changeDeadline: (csrf: string, run: OfficeRun, duration_minutes: number) =>
+    changeRun(csrf, run, 'deadline', { duration_minutes }),
+  closeRun: (csrf: string, run: OfficeRun) => changeRun(csrf, run, 'close'),
+  collectRun: (csrf: string, run: OfficeRun) => changeRun(csrf, run, 'collect'),
+  cancelRun: (csrf: string, run: OfficeRun, reason?: string) =>
+    changeRun(csrf, run, 'cancel', { reason }),
   menus: () => request<ShopMenu[]>('/office/menus'),
   saveMenuItem: (
     csrf: string,

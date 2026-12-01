@@ -13,12 +13,98 @@ const run: OfficeRun = {
   closes_at: '2026-12-01T08:45:00+00:00',
   duration_minutes: 15,
   cancelled_reason: null,
+  revision: 1,
+  ended_at: null,
+};
+
+const shopping: OfficeRun = {
+  ...run,
+  status: 'shopping',
+  revision: 2,
+  shopping: [
+    {
+      shop: 'coffee',
+      item_id: 'espresso',
+      name: 'Espresso',
+      coffee_choice: 'blend',
+      quantity: 3,
+      note: 'Extra hot',
+      contributions: [
+        {
+          request_id: 'request-1',
+          name: 'Sample colleague',
+          quantity: 2,
+          submitted_names: { Espresso: 2 },
+        },
+        {
+          request_id: 'request-2',
+          name: 'Another colleague',
+          quantity: 1,
+          submitted_names: { 'House espresso': 1 },
+        },
+      ],
+    },
+    {
+      shop: 'bakery',
+      item_id: 'croissant',
+      name: 'Croissant',
+      coffee_choice: null,
+      quantity: 2,
+      note: '',
+      contributions: [
+        {
+          request_id: 'request-1',
+          name: 'Sample colleague',
+          quantity: 2,
+          submitted_names: { Croissant: 2 },
+        },
+      ],
+    },
+  ],
+};
+const collected: OfficeRun = {
+  ...run,
+  status: 'collected',
+  revision: 3,
+  ended_at: '2026-12-01T08:50:00+00:00',
+};
+const cancelled: OfficeRun = {
+  ...collected,
+  status: 'cancelled',
+  cancelled_reason: 'The bakery closed early.',
 };
 
 const actions: RunActions = {
   load: async () => null,
   announce: async () => run,
-  cancel: async () => ({ ...run, status: 'cancelled' }),
+  close: async () => shopping,
+  collect: async () => collected,
+  changeDeadline: async () => run,
+  cancel: async () => cancelled,
+  detail: async (id) => {
+    const terminal = id === 'cancelled-run' ? cancelled : collected;
+    return {
+      run: { ...terminal, id },
+      shopping: null,
+      requests: [
+        {
+          id: 'request-1',
+          name: 'Sample colleague',
+          lines: [
+            {
+              id: 'line-1',
+              shop: 'coffee',
+              name: 'Espresso',
+              coffee_choice: 'blend',
+              note: 'Extra hot',
+              quantity: 2,
+              unit_price: '120.00',
+            },
+          ],
+        },
+      ],
+    };
+  },
 };
 
 const meta = {
@@ -39,6 +125,7 @@ export const Active: Story = {
 export const AdministratorActiveRun: Story = {
   args: {
     ...meta.args,
+    accountId: 'another-account',
     administrator: true,
     actions: { ...actions, load: async () => run },
   },
@@ -46,7 +133,7 @@ export const AdministratorActiveRun: Story = {
 export const Shopping: Story = {
   args: {
     ...meta.args,
-    actions: { ...actions, load: async () => ({ ...run, status: 'shopping' }) },
+    actions: { ...actions, load: async () => shopping },
   },
 };
 export const DurationValidation: Story = {
@@ -110,5 +197,135 @@ export const AnnouncementConflict: Story = {
         }}
       />
     );
+  },
+};
+
+export const DeadlineEdit: Story = {
+  args: Active.args,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Change closing time' }),
+    );
+    await userEvent.type(
+      canvas.getByLabelText('Minutes from now (1–180)'),
+      '181',
+    );
+    await canvas.findByText('Enter a whole number from 1 to 180.');
+  },
+};
+
+export const ClosingPending: Story = {
+  args: {
+    actions: {
+      ...actions,
+      load: async () => run,
+      close: () => new Promise<OfficeRun>(() => {}),
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Close requests now' }),
+    );
+    await canvas.findByRole('button', { name: 'Closing requests…' });
+  },
+};
+
+export const DeadlinePending: Story = {
+  args: {
+    actions: {
+      ...actions,
+      load: async () => run,
+      changeDeadline: () => new Promise<OfficeRun>(() => {}),
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Change closing time' }),
+    );
+    await userEvent.type(
+      canvas.getByLabelText('Minutes from now (1–180)'),
+      '30',
+    );
+    await userEvent.click(
+      canvas.getByRole('button', { name: 'Save closing time' }),
+    );
+    await canvas.findByRole('button', { name: 'Saving closing time…' });
+  },
+};
+
+export const CollectionPending: Story = {
+  args: {
+    actions: {
+      ...actions,
+      load: async () => shopping,
+      collect: () => new Promise<OfficeRun>(() => {}),
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Everything collected' }),
+    );
+    await canvas.findByRole('button', { name: 'Marking collected…' });
+  },
+};
+
+export const CancellationPending: Story = {
+  args: {
+    actions: {
+      ...actions,
+      load: async () => run,
+      cancel: () => new Promise<OfficeRun>(() => {}),
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Cancel this run' }),
+    );
+    await userEvent.click(
+      canvas.getByRole('button', { name: 'Confirm cancellation' }),
+    );
+    await canvas.findByRole('button', { name: 'Cancelling…' });
+  },
+};
+
+export const StaleAction: Story = {
+  render: (args) => {
+    let changed = false;
+    return (
+      <RunsPanel
+        {...args}
+        actions={{
+          ...actions,
+          load: async () => (changed ? shopping : run),
+          close: async () => {
+            changed = true;
+            throw new ApiError(
+              409,
+              'This run changed. Review the latest state and try again.',
+            );
+          },
+        }}
+      />
+    );
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Close requests now' }),
+    );
+    await canvas.findByRole('alert');
+    await canvas.findByRole('heading', { name: 'Shopping list' });
+  },
+};
+
+export const Collected: Story = { args: { linkedRunId: 'collected-run' } };
+export const Cancelled: Story = { args: { linkedRunId: 'cancelled-run' } };
+export const ShoppingAsAdministrator: Story = {
+  args: {
+    accountId: 'another-account',
+    administrator: true,
+    actions: {
+      ...actions,
+      load: async () => ({ ...shopping, shopping: undefined }),
+    },
   },
 };

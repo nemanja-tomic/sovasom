@@ -26,7 +26,7 @@ for (const actor of ['runner', 'member']) {
         await fetch(`/api/office/runs/${active.id}/cancel`, {
           method: 'POST',
           headers,
-          body: '{}',
+          body: JSON.stringify({ revision: active.revision }),
         });
       const menus = await (await fetch('/api/office/menus')).json();
       for (const shop of menus)

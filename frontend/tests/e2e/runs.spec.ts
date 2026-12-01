@@ -19,7 +19,10 @@ test.afterEach(async ({ page }) => {
           'Content-Type': 'application/json',
           'X-CSRF-Token': identity.csrf_token,
         },
-        body: JSON.stringify({ reason: 'E2E test cleanup' }),
+        body: JSON.stringify({
+          revision: run.revision,
+          reason: 'E2E test cleanup',
+        }),
       });
     });
   } finally {
@@ -28,12 +31,14 @@ test.afterEach(async ({ page }) => {
   }
 });
 
-async function signIn(page: import('@playwright/test').Page) {
+async function signIn(
+  page: import('@playwright/test').Page,
+  email = 'colleague@example.com',
+  password = 'synthetic password only',
+) {
   await page.goto('/');
-  await page.getByLabel('Email', { exact: true }).fill('colleague@example.com');
-  await page
-    .getByLabel('Password', { exact: true })
-    .fill('synthetic password only');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Office runs' }),
@@ -146,4 +151,255 @@ test('an unused run expires and the office can announce the next run', async ({
   ).toBeVisible();
   await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
   await expect(page.locator('.active-run')).toBeVisible();
+});
+
+test('runner changes the deadline, shops by contribution and releases the slot', async ({
+  page,
+}) => {
+  await signIn(page);
+  const suffix = Date.now();
+  const coffee = `Lifecycle espresso ${suffix}`;
+  const bakery = `Lifecycle pastry ${suffix}`;
+  await page.evaluate(
+    async ({ coffee, bakery }) => {
+      const identity = await (await fetch('/api/auth/session')).json();
+      for (const [shop, values] of [
+        [
+          'coffee',
+          {
+            name: coffee,
+            kind: 'coffee',
+            blend_price: '120',
+            specialty_price: '180',
+          },
+        ],
+        ['bakery', { name: bakery, kind: 'other', price: '150' }],
+      ]) {
+        const response = await fetch(`/api/office/menus/${shop}/items`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': identity.csrf_token,
+          },
+          body: JSON.stringify(values),
+        });
+        if (!response.ok)
+          throw new Error('Unable to create synthetic menu item');
+      }
+    },
+    { coffee, bakery },
+  );
+
+  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  const active = page.locator('.active-run');
+  for (const minutes of ['40', '5']) {
+    await active.getByRole('button', { name: 'Change closing time' }).click();
+    await active.getByLabel('Minutes from now (1–180)').fill(minutes);
+    await active.getByRole('button', { name: 'Save closing time' }).click();
+    await expect(page.getByText('Closing time updated.')).toBeVisible();
+    await expect(active.locator('.run-deadline')).toContainText(
+      minutes === '40' ? /39:\d\d|40:00/ : /4:\d\d|5:00/,
+    );
+  }
+
+  const request = active.getByRole('region', { name: 'Your request' });
+  await request
+    .getByRole('combobox', { name: 'Item', exact: true })
+    .selectOption({ label: coffee });
+  await request.getByLabel('Quantity', { exact: true }).fill('2');
+  await request.getByLabel('Note', { exact: true }).fill('Extra hot');
+  await request.getByRole('button', { name: 'Add line' }).click();
+  await request
+    .getByRole('combobox', { name: 'Item', exact: true })
+    .selectOption({ label: bakery });
+  await request.getByRole('button', { name: 'Add line' }).click();
+  await request.getByRole('button', { name: 'Submit request' }).click();
+  await expect(
+    request.getByText('Submitted request', { exact: true }),
+  ).toBeVisible();
+
+  await active.getByRole('button', { name: 'Close requests now' }).click();
+  const list = active.getByRole('region', { name: 'Shopping list' });
+  await expect(
+    list.getByRole('heading', { name: 'Coffee shop' }),
+  ).toBeVisible();
+  await expect(list.getByRole('heading', { name: 'Bakery' })).toBeVisible();
+  await list.getByText(`2 × ${coffee} · specialty`).click();
+  await expect(list.getByText('2 × Test colleague')).toBeVisible();
+  await expect(list.getByText(`1 × ${bakery}`)).toBeVisible();
+  await expect(
+    active.getByRole('button', { name: 'Change closing time' }),
+  ).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+
+  await list.getByRole('button', { name: 'Everything collected' }).click();
+  await expect(page.getByText('Collected', { exact: true })).toBeVisible();
+  const completed = page.getByRole('link', { name: 'Link to this run' });
+  const link = await completed.getAttribute('href');
+  expect(link).toBeTruthy();
+  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  await expect(
+    active.getByText('Accepting requests', { exact: false }),
+  ).toBeVisible();
+  await page.goto(link!);
+  await expect(page.getByText('Collected', { exact: true })).toBeVisible();
+  await page.getByText('Test colleague’s request').click();
+  await expect(
+    page.getByText(new RegExp(`2 × ${coffee}.*180.00 RSD each`)),
+  ).toBeVisible();
+});
+
+test('an office administrator cancels another runner’s shopping run', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  const memberInfo = await page.evaluate(async () => {
+    const identity = await (await fetch('/api/auth/session')).json();
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': identity.csrf_token,
+    };
+    const itemResponse = await fetch('/api/office/menus/bakery/items', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: `Cancellation pastry ${Date.now()}`,
+        kind: 'other',
+        price: '150',
+      }),
+    });
+    const memberResponse = await fetch('/api/office/colleagues', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        email: `run-member-${Date.now()}@example.com`,
+        display_name: 'Sample runner',
+      }),
+    });
+    if (!itemResponse.ok || !memberResponse.ok)
+      throw new Error('Unable to create synthetic test data');
+    const handoff = await memberResponse.json();
+    return {
+      email: handoff.colleague.email as string,
+      temporary: handoff.temporary_password as string,
+      item: (await itemResponse.json()).name as string,
+    };
+  });
+  secondContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const runner = await secondContext.newPage();
+  const password = 'synthetic runner password only';
+  await runner.goto('/');
+  await runner.getByLabel('Email', { exact: true }).fill(memberInfo.email);
+  await runner
+    .getByLabel('Password', { exact: true })
+    .fill(memberInfo.temporary);
+  await runner.getByRole('button', { name: 'Sign in' }).click();
+  await runner.getByLabel('New password').fill(password);
+  await runner.getByLabel('Confirm password').fill(password);
+  await runner.getByRole('button', { name: 'Save personal password' }).click();
+  await expect(
+    runner.getByText('Personal password saved. Please sign in.'),
+  ).toBeVisible();
+  await signIn(runner, memberInfo.email, password);
+  await runner
+    .getByRole('button', { name: 'Announce a 15-minute run' })
+    .click();
+  const request = runner.getByRole('region', { name: 'Your request' });
+  await request
+    .getByRole('combobox', { name: 'Item', exact: true })
+    .selectOption({ label: memberInfo.item });
+  await request.getByRole('button', { name: 'Add line' }).click();
+  await request.getByRole('button', { name: 'Submit request' }).click();
+  await expect(
+    request.getByText('Submitted request', { exact: true }),
+  ).toBeVisible();
+  await runner.getByRole('button', { name: 'Close requests now' }).click();
+  await expect(
+    runner.getByRole('heading', { name: 'Shopping list' }),
+  ).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator('.active-run .run-status')).toContainText(
+    'Shopping',
+  );
+  await expect(
+    page.getByRole('heading', { name: 'Shopping list' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Everything collected' }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel this run' }).click();
+  await page.getByLabel('Optional reason').fill('Shop closed');
+  await page.getByRole('button', { name: 'Confirm cancellation' }).click();
+  await expect(page.getByText('Shop closed', { exact: true })).toBeVisible();
+  await runner.bringToFront();
+  await expect(runner.getByText('Cancelled', { exact: true })).toBeVisible({
+    timeout: 12_000,
+  });
+  await runner.getByText('Sample runner’s request').click();
+  await expect(
+    runner.locator('details[open]').getByText(new RegExp(memberInfo.item)),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  await expect(page.locator('.active-run')).toBeVisible();
+});
+
+test('an edited deadline automatically closes a populated run for shopping', async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== 'chromium',
+    'Exercise the one-minute deadline once in Chromium.',
+  );
+  test.setTimeout(100_000);
+  await signIn(page);
+  const item = await page.evaluate(async () => {
+    const identity = await (await fetch('/api/auth/session')).json();
+    const response = await fetch('/api/office/menus/bakery/items', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': identity.csrf_token,
+      },
+      body: JSON.stringify({
+        name: `Deadline pastry ${Date.now()}`,
+        kind: 'other',
+        price: '150',
+      }),
+    });
+    if (!response.ok) throw new Error('Unable to create synthetic menu item');
+    return (await response.json()).name as string;
+  });
+  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  const request = page.getByRole('region', { name: 'Your request' });
+  await request
+    .getByRole('combobox', { name: 'Item', exact: true })
+    .selectOption({ label: item });
+  await request.getByRole('button', { name: 'Add line' }).click();
+  await request.getByRole('button', { name: 'Submit request' }).click();
+  await expect(
+    request.getByText('Submitted request', { exact: true }),
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Change closing time' }).click();
+  await page.getByLabel('Minutes from now (1–180)').fill('1');
+  await page.getByRole('button', { name: 'Save closing time' }).click();
+  await expect(page.getByText('Closing time updated.')).toBeVisible();
+
+  const list = page.getByRole('region', { name: 'Shopping list' });
+  await expect(list).toBeVisible({ timeout: 75_000 });
+  await expect(list.getByText(`1 × ${item}`, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Close requests now' }),
+  ).toHaveCount(0);
+  await expect(
+    request.getByRole('button', { name: 'Edit request' }),
+  ).toHaveCount(0);
+  await list.getByRole('button', { name: 'Everything collected' }).click();
+  await expect(page.getByText('Collected', { exact: true })).toBeVisible();
 });

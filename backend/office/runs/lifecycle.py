@@ -8,6 +8,16 @@ from office.requests.models import SubmittedRequest
 from office.runs.models import Run, RunCloseJob
 
 
+def close_requests(db: Session, run: Run, now: datetime):
+    populated = db.scalar(
+        select(SubmittedRequest.id).where(SubmittedRequest.run_id == run.id).limit(1)
+    )
+    run.status = "shopping" if populated else "cancelled"
+    run.revision += 1
+    if not populated:
+        run.ended_at = now
+
+
 def close_due_runs(db: Session, now: datetime, *, commit: bool = True) -> int:
     """Apply persisted closing work; safe to rerun after worker or host restarts."""
     db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
@@ -22,12 +32,7 @@ def close_due_runs(db: Session, now: datetime, *, commit: bool = True) -> int:
     for job in jobs:
         run = db.scalar(select(Run).where(Run.id == job.run_id).with_for_update())
         if run and run.status == "accepting" and run.closes_at <= now:
-            populated = db.scalar(
-                select(SubmittedRequest.id).where(SubmittedRequest.run_id == run.id).limit(1)
-            )
-            run.status = "shopping" if populated else "cancelled"
-            if not populated:
-                run.ended_at = now
+            close_requests(db, run, now)
         job.completed_at = now
     if jobs and commit:
         db.commit()

@@ -1,72 +1,147 @@
 import { RequestPanel, type RequestActions } from './RequestPanel';
-import { useEffect, useMemo, useState } from 'react';
-import { ApiError, type OfficeRun } from './api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, type OfficeRun, type RunDetail } from './api';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
+import { TextField } from './design-system/TextField';
 
 const quickDurations = [5, 10, 15, 30];
 const belgrade = 'Europe/Belgrade';
+const shops = [
+  { id: 'coffee', name: 'Coffee shop' },
+  { id: 'bakery', name: 'Bakery' },
+];
+const pendingLabels = {
+  announce: 'Announcing…',
+  deadline: 'Saving closing time…',
+  close: 'Closing requests…',
+  collect: 'Marking collected…',
+  cancel: 'Cancelling…',
+};
+
+function isTerminal(run: OfficeRun) {
+  return run.status === 'collected' || run.status === 'cancelled';
+}
+
+function validMinutes(value: string) {
+  const minutes = Number(value);
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= 180;
+}
+
+function describeLine(line: {
+  quantity: number;
+  name: string;
+  coffee_choice: string | null;
+}) {
+  return `${line.quantity} × ${line.name}${line.coffee_choice ? ` · ${line.coffee_choice}` : ''}`;
+}
 
 export type RunActions = {
   requests?: (id: string) => RequestActions;
   load: () => Promise<OfficeRun | null>;
   announce: (minutes: number) => Promise<OfficeRun>;
-  cancel: (id: string, reason?: string) => Promise<OfficeRun>;
+  detail: (id: string) => Promise<RunDetail>;
+  changeDeadline: (run: OfficeRun, minutes: number) => Promise<OfficeRun>;
+  close: (run: OfficeRun) => Promise<OfficeRun>;
+  collect: (run: OfficeRun) => Promise<OfficeRun>;
+  cancel: (run: OfficeRun, reason?: string) => Promise<OfficeRun>;
 };
 
 export function RunsPanel({
   accountId,
   administrator,
   actions,
+  linkedRunId,
 }: {
   accountId: string;
   administrator: boolean;
   actions: RunActions;
+  linkedRunId?: string;
 }) {
   const [run, setRun] = useState<OfficeRun | null>();
   const [duration, setDuration] = useState(15);
   const [custom, setCustom] = useState('');
   const [now, setNow] = useState(0);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<keyof typeof pendingLabels>();
   const [error, setError] = useState('');
+  const [refreshError, setRefreshError] = useState('');
   const [notice, setNotice] = useState('');
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState<OfficeRun>();
+  const [deadlineDraft, setDeadlineDraft] = useState<OfficeRun>();
+  const [deadlineMinutes, setDeadlineMinutes] = useState('');
   const [reason, setReason] = useState('');
+  const [terminalRuns, setTerminalRuns] = useState<RunDetail[]>([]);
+  const activeId = useRef<string | undefined>(undefined);
+  const endedId = useRef<string | undefined>(undefined);
+  const refreshSequence = useRef(0);
+  const saving = useRef(false);
+  const invalidateRefresh = useCallback(() => {
+    refreshSequence.current++;
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
+    try {
+      const latest = await actions.load();
+      if (sequence !== refreshSequence.current) return;
+      if (activeId.current && activeId.current !== latest?.id) {
+        endedId.current = activeId.current;
+      }
+      activeId.current = latest?.id;
+      setRun(latest);
+      const detailIds = [...new Set([endedId.current, linkedRunId])].filter(
+        (id): id is string => !!id && id !== latest?.id,
+      );
+      if (detailIds.length) {
+        const details = await Promise.allSettled(detailIds.map(actions.detail));
+        if (sequence !== refreshSequence.current) return;
+        setTerminalRuns(
+          details.flatMap((detail) =>
+            detail.status === 'fulfilled' && isTerminal(detail.value.run)
+              ? [detail.value]
+              : [],
+          ),
+        );
+        const failure = details.find((detail) => detail.status === 'rejected');
+        if (failure) throw failure.reason;
+      }
+      setRefreshError('');
+    } catch (problem) {
+      if (sequence !== refreshSequence.current) return;
+      setRefreshError(
+        problem instanceof ApiError && problem.status === 404
+          ? 'This run could not be found.'
+          : 'Could not refresh office runs. Reconnecting…',
+      );
+    }
+  }, [actions, linkedRunId]);
 
   useEffect(() => {
-    let live = true;
-    let pendingRefresh = false;
-    async function refresh() {
-      if (pendingRefresh) return;
-      pendingRefresh = true;
+    let refreshing = false;
+    async function sync() {
+      if (saving.current || refreshing) return;
+      refreshing = true;
       try {
-        const latest = await actions.load();
-        if (live) {
-          setRun(latest);
-          setError('');
-        }
-      } catch {
-        if (live) setError('Could not refresh the active run. Reconnecting…');
+        await refresh();
       } finally {
-        pendingRefresh = false;
+        refreshing = false;
       }
     }
-    void refresh();
+    void sync();
     const poll = window.setInterval(() => {
-      setNow(Date.now());
-      if (document.visibilityState === 'visible') void refresh();
+      if (document.visibilityState === 'visible') void sync();
     }, 5000);
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
-    window.addEventListener('focus', refresh);
-    window.addEventListener('online', refresh);
+    window.addEventListener('focus', sync);
+    window.addEventListener('online', sync);
     return () => {
-      live = false;
+      invalidateRefresh();
       window.clearInterval(poll);
       window.clearInterval(tick);
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('online', refresh);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('online', sync);
     };
-  }, [actions]);
+  }, [invalidateRefresh, refresh]);
 
   const requestRunId = run?.id;
   const requestActions = useMemo(
@@ -74,84 +149,68 @@ export function RunsPanel({
     [requestRunId, actions],
   );
 
-  const wholeMinutes = custom === '' ? undefined : Number(custom);
-  const validCustom =
-    wholeMinutes !== undefined &&
-    Number.isInteger(wholeMinutes) &&
-    wholeMinutes >= 1 &&
-    wholeMinutes <= 180;
-  const selectedMinutes = validCustom ? wholeMinutes : duration;
+  const validCustom = validMinutes(custom);
+  const selectedMinutes = validCustom ? Number(custom) : duration;
 
-  async function announce() {
-    setPending(true);
+  async function mutate(
+    action: keyof typeof pendingLabels,
+    save: () => Promise<OfficeRun>,
+    message: string,
+  ) {
+    if (saving.current) return;
+    saving.current = true;
+    invalidateRefresh();
+    setPending(action);
     setError('');
     setNotice('');
     try {
-      const created = await actions.announce(selectedMinutes);
-      setRun(created);
-      setNotice('Your run is on. The request window has started.');
+      const updated = await save();
+      if (isTerminal(updated)) {
+        endedId.current = updated.id;
+        activeId.current = undefined;
+        setRun(null);
+        setTerminalRuns((shown) => [
+          { run: updated, shopping: null, requests: null },
+          ...shown.filter(
+            ({ run }) => run.id === linkedRunId && run.id !== updated.id,
+          ),
+        ]);
+      } else {
+        activeId.current = updated.id;
+        setRun(updated);
+      }
+      setNotice(updated.status === 'cancelled' ? 'Run cancelled.' : message);
+      setConfirmCancel(undefined);
+      setDeadlineDraft(undefined);
+      setReason('');
     } catch (problem) {
-      if (problem instanceof ApiError && problem.status === 409) {
+      if (
+        action === 'announce' &&
+        problem instanceof ApiError &&
+        problem.status === 409
+      ) {
         setNotice(
           'A colleague announced a run at the same time. Showing their run.',
         );
-        try {
-          setRun(await actions.load());
-        } catch {
-          setError(
-            'The announcement conflicted and the active run could not be refreshed.',
-          );
-        }
+      } else if (
+        problem instanceof ApiError &&
+        [403, 404, 409].includes(problem.status)
+      ) {
+        setError(problem.message);
+        setConfirmCancel(undefined);
+        setDeadlineDraft(undefined);
+        setReason('');
       } else {
         setError(
-          'Could not announce the run. Check your connection and try again.',
+          action === 'announce'
+            ? 'Could not announce the run. Check your connection and try again.'
+            : 'Could not update the run. Check your connection and try again.',
         );
       }
     } finally {
-      setPending(false);
-    }
-  }
-
-  async function cancel() {
-    if (!run) return;
-    setPending(true);
-    setError('');
-    try {
-      await actions.cancel(run.id, reason.trim() || undefined);
-      setRun(undefined);
-      setConfirmCancel(false);
-      setReason('');
-      setNotice('Run cancelled.');
-      try {
-        setRun(await actions.load());
-      } catch {
-        setError(
-          'Run cancelled, but the latest office state could not be refreshed. Reconnecting…',
-        );
-      }
-    } catch (problem) {
-      setError(
-        problem instanceof ApiError && problem.status === 409
-          ? 'This run has already ended. Refreshing the latest state.'
-          : 'Could not cancel the run. Check your connection and try again.',
-      );
-      try {
-        setRun(await actions.load());
-      } catch {
-        // Keep the last authoritative state visible while reconnecting.
-      }
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function refreshAfterRequestConflict(message: string) {
-    try {
-      const latest = await actions.load();
-      if (latest?.id !== run?.id) setNotice(message);
-      setRun(latest);
-    } catch {
-      // RequestPanel keeps the rejection visible while the office reconnects.
+      await refresh();
+      saving.current = false;
+      setPending(undefined);
     }
   }
 
@@ -159,7 +218,12 @@ export function RunsPanel({
     run && run.status === 'accepting' && now
       ? Math.max(0, Math.ceil((new Date(run.closes_at).getTime() - now) / 1000))
       : 0;
-  const canCancel = run && (run.runner_id === accountId || administrator);
+  const isRunner = run?.runner_id === accountId;
+  const canCancel = isRunner || administrator;
+  const cancellation =
+    canCancel && confirmCancel?.id === run?.id ? confirmCancel : undefined;
+  const editingDeadline =
+    deadlineDraft?.id === run?.id ? deadlineDraft : undefined;
   const closeTime = run
     ? new Intl.DateTimeFormat('en-GB', {
         timeZone: belgrade,
@@ -187,6 +251,11 @@ export function RunsPanel({
       {error && (
         <p role="alert" className="alert">
           {error}
+        </p>
+      )}
+      {refreshError && (
+        <p role="alert" className="alert">
+          {refreshError}
         </p>
       )}
       {notice && (
@@ -223,41 +292,222 @@ export function RunsPanel({
           ) : (
             <p>Requests are closed. The runner is shopping.</p>
           )}
+          {run.status === 'accepting' && isRunner && (
+            <div className="stack">
+              <div className="run-actions">
+                {!editingDeadline && (
+                  <Button
+                    variant="secondary"
+                    disabled={!!pending}
+                    onClick={() => {
+                      setDeadlineDraft(run);
+                      setDeadlineMinutes('');
+                    }}
+                  >
+                    Change closing time
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  disabled={!!pending}
+                  onClick={() =>
+                    void mutate(
+                      'close',
+                      () => actions.close(run),
+                      'Requests closed.',
+                    )
+                  }
+                >
+                  {pending === 'close'
+                    ? pendingLabels.close
+                    : 'Close requests now'}
+                </Button>
+              </div>
+              {editingDeadline && (
+                <div className="run-action-form stack">
+                  <TextField
+                    label="Minutes from now (1–180)"
+                    type="number"
+                    min={1}
+                    max={180}
+                    step={1}
+                    value={deadlineMinutes}
+                    disabled={!!pending}
+                    onChange={(event) => setDeadlineMinutes(event.target.value)}
+                    error={
+                      deadlineMinutes !== '' && !validMinutes(deadlineMinutes)
+                        ? 'Enter a whole number from 1 to 180.'
+                        : undefined
+                    }
+                  />
+                  <div className="run-actions">
+                    <Button
+                      disabled={!!pending || !validMinutes(deadlineMinutes)}
+                      onClick={() =>
+                        void mutate(
+                          'deadline',
+                          () =>
+                            actions.changeDeadline(
+                              editingDeadline,
+                              Number(deadlineMinutes),
+                            ),
+                          'Closing time updated.',
+                        )
+                      }
+                    >
+                      {pending === 'deadline'
+                        ? pendingLabels.deadline
+                        : 'Save closing time'}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      disabled={!!pending}
+                      onClick={() => setDeadlineDraft(undefined)}
+                    >
+                      Keep closing time
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {run.status === 'shopping' && isRunner && run.shopping && (
+            <section
+              className="shopping-list stack"
+              aria-labelledby="shopping-list-title"
+            >
+              <h4 id="shopping-list-title">Shopping list</h4>
+              {shops.map((shop) => {
+                const groups =
+                  run.shopping?.filter((line) => line.shop === shop.id) ?? [];
+                return (
+                  <div key={shop.id} className="run-shop stack">
+                    <h5>{shop.name}</h5>
+                    {groups.length ? (
+                      <ul className="run-lines">
+                        {groups.map((line) => (
+                          <li
+                            key={JSON.stringify([
+                              line.item_id,
+                              line.coffee_choice,
+                              line.note,
+                            ])}
+                          >
+                            <details>
+                              <summary>
+                                {describeLine(line)}
+                                {line.note && (
+                                  <span className="run-line-note">
+                                    {line.note}
+                                  </span>
+                                )}
+                              </summary>
+                              <ul>
+                                {line.contributions.map((contribution) => (
+                                  <li key={contribution.request_id}>
+                                    {contribution.quantity} ×{' '}
+                                    {contribution.name}
+                                    {Object.entries(
+                                      contribution.submitted_names,
+                                    )
+                                      .filter(([name]) => name !== line.name)
+                                      .map(([name, quantity]) => (
+                                        <span
+                                          className="run-line-note"
+                                          key={name}
+                                        >
+                                          Submitted as {quantity} × {name}
+                                        </span>
+                                      ))}
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>No items requested.</p>
+                    )}
+                  </div>
+                );
+              })}
+              <Button
+                disabled={!!pending}
+                onClick={() =>
+                  void mutate(
+                    'collect',
+                    () => actions.collect(run),
+                    'Run collected.',
+                  )
+                }
+              >
+                {pending === 'collect'
+                  ? pendingLabels.collect
+                  : 'Everything collected'}
+              </Button>
+            </section>
+          )}
           {requestActions && (
             <RequestPanel
               key={run.id}
               actions={requestActions}
-              onConflict={(message) =>
-                void refreshAfterRequestConflict(message)
-              }
-              locked={run.status !== 'accepting' || (!!now && remaining === 0)}
+              onConflict={(message) => {
+                setNotice(message);
+                if (!saving.current) void refresh();
+              }}
+              locked={run.status !== 'accepting'}
             />
           )}
-          {canCancel && !confirmCancel && (
-            <Button variant="secondary" onClick={() => setConfirmCancel(true)}>
+          {canCancel && !cancellation && (
+            <Button
+              variant="secondary"
+              disabled={!!pending}
+              onClick={() => {
+                setReason('');
+                setConfirmCancel(run);
+              }}
+            >
               Cancel this run
             </Button>
           )}
-          {confirmCancel && (
-            <div className="cancel-confirmation stack">
+          {cancellation && (
+            <div className="run-action-form stack">
               <strong>Cancel this run?</strong>
               <p>The run will end and the office can start another one.</p>
-              <label className="field">
-                Optional reason
-                <input
-                  value={reason}
-                  maxLength={500}
-                  onChange={(event) => setReason(event.target.value)}
-                />
-              </label>
+              <TextField
+                label="Optional reason"
+                value={reason}
+                disabled={!!pending}
+                maxLength={500}
+                onChange={(event) => setReason(event.target.value)}
+              />
               <div className="run-actions">
-                <Button onClick={() => void cancel()} disabled={pending}>
-                  {pending ? 'Cancelling…' : 'Confirm cancellation'}
+                <Button
+                  onClick={() =>
+                    void mutate(
+                      'cancel',
+                      () =>
+                        actions.cancel(
+                          cancellation,
+                          reason.trim() || undefined,
+                        ),
+                      'Run cancelled.',
+                    )
+                  }
+                  disabled={!!pending}
+                >
+                  {pending === 'cancel'
+                    ? pendingLabels.cancel
+                    : 'Confirm cancellation'}
                 </Button>
                 <Button
                   variant="secondary"
-                  onClick={() => setConfirmCancel(false)}
-                  disabled={pending}
+                  onClick={() => {
+                    setConfirmCancel(undefined);
+                    setReason('');
+                  }}
+                  disabled={!!pending}
                 >
                   Keep run
                 </Button>
@@ -314,11 +564,17 @@ export function RunsPanel({
               </p>
             )}
             <Button
-              onClick={() => void announce()}
-              disabled={pending || (custom !== '' && !validCustom)}
+              onClick={() =>
+                void mutate(
+                  'announce',
+                  () => actions.announce(selectedMinutes),
+                  'Your run is on. The request window has started.',
+                )
+              }
+              disabled={!!pending || (custom !== '' && !validCustom)}
             >
-              {pending
-                ? 'Announcing…'
+              {pending === 'announce'
+                ? pendingLabels.announce
                 : `Announce a ${selectedMinutes}-minute run`}
             </Button>
           </div>
@@ -328,6 +584,55 @@ export function RunsPanel({
           <p>Checking for the office’s active run…</p>
         </Postcard>
       )}
+      {terminalRuns.map((terminal) => (
+        <Postcard
+          key={terminal.run.id}
+          className="terminal-run stack"
+          aria-labelledby={`terminal-run-${terminal.run.id}`}
+        >
+          <div className="run-status">
+            {terminal.run.status === 'collected' ? 'Collected' : 'Cancelled'}
+          </div>
+          <h3 id={`terminal-run-${terminal.run.id}`}>{terminal.run.title}</h3>
+          <p>Runner: {terminal.run.runner_name}</p>
+          {terminal.run.ended_at && (
+            <p className="run-date">
+              {new Intl.DateTimeFormat('en-GB', {
+                timeZone: belgrade,
+                dateStyle: 'full',
+                timeStyle: 'short',
+              }).format(new Date(terminal.run.ended_at))}
+            </p>
+          )}
+          {terminal.run.cancelled_reason && (
+            <p>{terminal.run.cancelled_reason}</p>
+          )}
+          {terminal.requests?.length === 0 && (
+            <p>No requests were submitted.</p>
+          )}
+          {terminal.requests?.map((request) => (
+            <details key={request.id} className="run-shop">
+              <summary>{request.name}’s request</summary>
+              <ul className="run-lines">
+                {request.lines.map((line) => (
+                  <li key={line.id}>
+                    {describeLine(line)} ·{' '}
+                    {shops.find((shop) => shop.id === line.shop)?.name}
+                    {' · '}
+                    {line.unit_price} RSD each
+                    {line.note && (
+                      <span className="run-line-note">{line.note}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+          <a href={`?run=${encodeURIComponent(terminal.run.id)}`}>
+            Link to this run
+          </a>
+        </Postcard>
+      ))}
     </section>
   );
 }

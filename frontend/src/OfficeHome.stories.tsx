@@ -2,6 +2,10 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { OfficeHome } from './OfficeHome';
 import { RunsPanel } from './RunsPanel';
 
+const unavailable = async () => {
+  throw new Error('Action unavailable');
+};
+
 export default {
   title: 'Office/Home',
   component: OfficeHome,
@@ -20,12 +24,12 @@ export default {
         administrator
         actions={{
           load: async () => null,
-          announce: async () => {
-            throw new Error('Story action');
-          },
-          cancel: async () => {
-            throw new Error('Story action');
-          },
+          announce: unavailable,
+          cancel: unavailable,
+          detail: unavailable,
+          changeDeadline: unavailable,
+          close: unavailable,
+          collect: unavailable,
         }}
       />
     ),

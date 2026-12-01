@@ -24,6 +24,7 @@ export function App() {
   const runActions = useMemo<RunActions>(
     () => ({
       load: api.activeRun,
+      detail: api.runDetail,
       requests: (id: string) => ({
         menus: api.menus,
         load: () => api.ownRequest(id),
@@ -32,8 +33,11 @@ export function App() {
         withdraw: (saved) => api.withdrawRequest(csrfToken!, id, saved),
       }),
       announce: (minutes: number) => api.announceRun(csrfToken!, minutes),
-      cancel: (id: string, reason?: string) =>
-        api.cancelRun(csrfToken!, id, reason),
+      changeDeadline: (run, minutes) =>
+        api.changeDeadline(csrfToken!, run, minutes),
+      close: (run) => api.closeRun(csrfToken!, run),
+      collect: (run) => api.collectRun(csrfToken!, run),
+      cancel: (run, reason) => api.cancelRun(csrfToken!, run, reason),
     }),
     [csrfToken],
   );
@@ -161,6 +165,10 @@ export function App() {
         account={state.identity.account}
         runs={
           <RunsPanel
+            linkedRunId={
+              new URLSearchParams(window.location.search).get('run') ??
+              undefined
+            }
             accountId={state.identity.account.id}
             administrator={state.identity.account.is_administrator}
             actions={runActions}

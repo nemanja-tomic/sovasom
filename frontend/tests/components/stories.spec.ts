@@ -234,7 +234,7 @@ for (const story of [
       await expect(
         page.getByRole('heading', { name: 'The Caffeinated Crumb Expedition' }),
       ).toBeVisible();
-    if (story === 'active')
+    if (story === 'active' || story === 'cancellation-confirmation')
       await expect(page.getByText('10:00', { exact: true })).toBeVisible();
     if (story === 'cancellation-confirmation') {
       await expect(page.getByText('Cancel this run?')).toBeVisible();
