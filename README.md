@@ -108,6 +108,31 @@ docker run --rm --ipc=host -e STORYBOOK_STATIC=1 -e CI=1 \
 
 Use `--grep @visual --update-snapshots` only for deliberate visual changes, and inspect every changed image before committing. Component interaction tests also run locally with `npm run test:storybook`. Every production component has stories, including pending, rejected, offline and access-loss states. Pre-commit blocks on frontend Prettier/ESLint/project type checking and backend Ruff.
 
+### Interactive and focused verification
+
+The verification harness also supports a persistent disposable stack for MCP/browser work:
+
+```sh
+uv run --frozen python scripts/verify-stack.py start
+uv run --frozen python scripts/verify-stack.py run --state <printed-state-directory> --suite e2e --project chromium --grep 'maintained menus'
+uv run --frozen python scripts/verify-stack.py run --state <printed-state-directory> --suite backend --backend-test backend/tests/test_menus.py
+uv run --frozen python scripts/verify-stack.py stop --state <printed-state-directory>
+```
+
+`start` prints an ignored private state directory under `.scratch/private/verification/` and a `browser-account.json` file containing the local URL and synthetic MCP credentials. This browser account has administrator and menu-maintainer grants and a personal password. It is separate from the bootstrap account used by automated session-expiry/revocation tests. Accept the disposable stack's localhost certificate in the MCP browser. Run commands reuse that stack and leave it running until `stop` succeeds. Stop removes only its containers and volumes, marks its state stopped, and preserves local evidence files.
+
+With no subcommand, the harness still runs full bootstrap, backend, browser and restart verification and cleans up automatically. Add `--keep-running` to retain a newly created stack on success or failure. `--suite backend` and repeatable `--backend-test` select pytest files/node IDs. `--suite e2e`, `--project` and `--grep` select browser workflows; a filtered browser run omits the separate restart phases. Use the unfiltered default for full restart verification.
+
+For one failing browser workflow, capture process launch/crash output and traces before broadening the run:
+
+```sh
+uv run --frozen python scripts/verify-stack.py run --state <printed-state-directory> --suite e2e --project firefox --grep 'maintained menus.*denied writes' --diagnostic
+```
+
+Diagnostic mode requires both a browser project and a test-name expression. It runs one worker without retries, tees stdout/stderr with `DEBUG=pw:browser` into the state's `diagnostics/<run-id>/browser.log`, and records traces even on success. The adjacent `artifacts.json` records the exit code and results/report locations, including on test failure. A diagnostic expression can match several cases within the selected project; narrow it to the workflow under investigation. Diagnostics contain only synthetic test activity and remain ignored locally.
+
+Every Playwright invocation uses separate `frontend/test-results/<suite>/<run-id>/` and `frontend/playwright-report/<suite>/<run-id>/` directories. Component and E2E runs can execute concurrently without removing each other's traces or reports. `PLAYWRIGHT_RUN_ID` can supply a stable identifier for an orchestration tool; use a different ID for each concurrent invocation of the same suite. Saved baseline images remain in their existing checked-in locations. GitHub's E2E artifact upload includes these nested output directories. Old run artifacts accumulate until explicitly removed locally.
+
 Existing-database migrations must use the verified off-host backup controller.
 See [backup and recovery](docs/backup-recovery.md) for setup, manual retry,
 freshness checks, the migration gate and isolated restore instructions.

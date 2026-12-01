@@ -22,6 +22,10 @@ def test_maintainer_changes_persist_with_stable_identity_and_order(office):
     response = mutate(client, token, path, item(blend_price="190", specialty_price="240"))
     assert response.status_code == 201
     first = response.json()
+    assert first["blend_price"] == "190.00"
+    assert first["specialty_price"] == "240.00"
+    reloaded = client.get("/api/office/menus").json()[0]["items"][0]
+    assert reloaded == first
     second = mutate(client, token, path, item("Espresso")).json()
     assert (
         mutate(client, token, path + "/reorder", {"ids": [second["id"], first["id"]]}).status_code
@@ -57,9 +61,11 @@ def test_menu_validation_and_permission_denial(office):
         item(kind="other", price="1.001", blend_price=None, specialty_price=None),
     ]:
         assert mutate(client, token, path, invalid).status_code == 422
-    bread = item("Bread", kind="other", price="120.00", blend_price=None, specialty_price=None)
+    bread = item("Bread", kind="other", price="120", blend_price=None, specialty_price=None)
     created = mutate(client, token, path, bread)
     assert created.status_code == 201
+    assert created.json()["price"] == "120.00"
+    assert client.get("/api/office/menus").json()[1]["items"][0] == created.json()
     assert mutate(client, token, path + "/reorder", {"ids": []}).status_code == 409
     activate(client, token, "member@example.com")
     token = sign_in(

@@ -1,8 +1,16 @@
 import { defineConfig } from '@playwright/test';
+import { playwrightArtifacts } from './playwright-artifacts.ts';
+
+const artifacts = playwrightArtifacts('components');
 
 export default defineConfig({
+  outputDir: artifacts.outputDir,
   testDir: './tests/components',
   workers: 2,
+  reporter: [
+    ['list'],
+    ['html', { open: 'never', outputFolder: artifacts.reportDir }],
+  ],
   forbidOnly: !!process.env.CI,
   snapshotPathTemplate: '{testDir}/__screenshots__/{projectName}/{arg}{ext}',
   use: {

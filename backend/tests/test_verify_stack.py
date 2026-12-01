@@ -1,0 +1,167 @@
+"""Verification CLI behavior at the Docker/npm process boundary."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def harness(tmp_path):
+    checkout = tmp_path / "checkout"
+    (checkout / "scripts").mkdir(parents=True)
+    (checkout / "frontend").mkdir()
+    entrypoint = checkout / "scripts/verify-stack.py"
+    entrypoint.write_text((REPO / "scripts/verify-stack.py").read_text())
+    (checkout / "scripts/setup.py").write_text("raise SystemExit(23)\n")
+    root = tmp_path / "state"
+    root.mkdir(mode=0o700)
+    (root / "stack.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "project": "office-test-012345abcdef",
+            }
+        )
+    )
+    (root / ".env").write_text(
+        "DATABASE_PASSWORD='synthetic-only'\nPUBLIC_ORIGIN='https://localhost:8443'\n"
+        "SITE_ADDRESS='localhost'\nHTTP_PORT='8080'\nHTTPS_PORT='8443'\n"
+    )
+    commands = tmp_path / "commands"
+    executable = (
+        f"#!{sys.executable}\n"
+        + """import json, os, sys
+with open(os.environ['COMMAND_LOG'], 'a') as log:
+ log.write(json.dumps({'tool':os.path.basename(sys.argv[0]), 'args':sys.argv[1:],
+                      'project':os.environ.get('COMPOSE_PROJECT_NAME'),
+                      'debug':os.environ.get('DEBUG'),
+                      'run':os.environ.get('PLAYWRIGHT_RUN_ID')})+'\\n')
+print('synthetic browser stdout', flush=True)
+print('synthetic browser stderr', file=sys.stderr, flush=True)
+sys.exit(int(os.environ.get('SYNTHETIC_EXIT', '0')))
+"""
+    )
+    for tool in ["docker", "npm"]:
+        path = tmp_path / tool
+        path.write_text(executable)
+        path.chmod(0o700)
+
+    def run(*args, **env):
+        return subprocess.run(
+            [sys.executable, str(entrypoint), *args],
+            env={
+                **os.environ,
+                "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+                "COMMAND_LOG": str(commands),
+                "COMPOSE_PROJECT_NAME": "operator-stack",
+                "COMPOSE_FILE": "operator-compose.yaml",
+                **env,
+            },
+            capture_output=True,
+            text=True,
+        )
+
+    return run, root, commands
+
+
+def test_focused_backend_run_reuses_stack_and_preserves_it_until_explicit_stop(harness):
+    run, root, log = harness
+    result = run(
+        "run",
+        "--state",
+        str(root),
+        "--suite",
+        "backend",
+        "--backend-test",
+        "backend/tests/test_menus.py",
+    )
+    assert result.returncode == 0, result.stderr
+    command = json.loads(log.read_text().splitlines()[0])
+    assert command["tool"] == "docker"
+    assert command["project"] == "office-test-012345abcdef"
+    assert command["args"][-1] == "backend/tests/test_menus.py"
+    assert (root / "stack.json").exists()
+    result = run("stop", "--state", str(root))
+    assert result.returncode == 0, result.stderr
+    command = json.loads(log.read_text().splitlines()[-1])
+    assert command["args"] == [
+        "compose",
+        "--profile",
+        "test",
+        "down",
+        "--volumes",
+        "--remove-orphans",
+    ]
+    assert not (root / "stack.json").exists()
+    assert run("stop", "--state", str(root)).returncode != 0
+    assert len(log.read_text().splitlines()) == 2
+
+
+def test_failed_diagnostic_retains_process_output_artifact_locations_and_stack(harness):
+    run, root, log = harness
+    result = run(
+        "run",
+        "--state",
+        str(root),
+        "--suite",
+        "e2e",
+        "--diagnostic",
+        "--project",
+        "firefox",
+        "--grep",
+        "a colleague can sign in",
+        SYNTHETIC_EXIT="7",
+    )
+    assert result.returncode == 7
+    command = json.loads(log.read_text().splitlines()[0])
+    assert command["debug"] == "pw:browser"
+    assert "--trace=on" in command["args"]
+    assert "--workers=1" in command["args"]
+    assert "--retries=0" in command["args"]
+    assert "firefox" in command["args"]
+    directory = root / "diagnostics" / command["run"]
+    output = (directory / "browser.log").read_text()
+    assert "synthetic browser stdout" in output
+    assert "synthetic browser stderr" in output
+    artifacts = json.loads((directory / "artifacts.json").read_text())
+    assert artifacts["exit_code"] == 7
+    assert artifacts["results"].endswith("/test-results/e2e/" + command["run"])
+    assert artifacts["report"].endswith("/playwright-report/e2e/" + command["run"])
+    assert (root / "stack.json").exists()
+    assert len(log.read_text().splitlines()) == 1
+
+
+def test_unbounded_diagnostics_and_unowned_state_are_rejected_before_docker(harness):
+    run, root, log = harness
+    rejected = run("run", "--state", str(root), "--suite", "e2e", "--diagnostic")
+    assert rejected.returncode == 2
+    assert "--project and --grep" in rejected.stderr
+    (root / "stack.json").write_text('{"version":1,"project":"operator-stack"}')
+    assert run("stop", "--state", str(root)).returncode == 1
+    assert not log.exists()
+
+
+@pytest.mark.parametrize(
+    "arguments, retained",
+    [
+        (["verify"], False),
+        (["verify", "--keep-running"], True),
+        (["start"], True),
+    ],
+)
+def test_setup_failure_cleans_only_ephemeral_stacks_and_keeps_recovery_state(
+    harness, arguments, retained
+):
+    run, _, commands = harness
+    result = run(*arguments)
+    assert result.returncode == 23
+    directory = Path(result.stdout.split("Verification state: ", 1)[1].splitlines()[0])
+    assert (directory / "stack.json").exists() is retained
+    assert (directory / "stopped.json").exists() is not retained
+    assert commands.exists() is not retained
