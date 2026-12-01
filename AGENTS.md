@@ -30,6 +30,10 @@ Use a single shared domain context across the monorepo. Before exploring or chan
 - Use uv for backend dependency management, Python installation, and virtual environment management. Run backend commands through `uv run`.
 - Use Ruff for backend static analysis and linting. Run `uv run ruff check` before completing backend work and in the pre-commit hook; failures must block the commit.
 
+## Branching strategy
+
+This repository uses trunk-based development. Push release fixes directly to `main`.
+
 ## Public repository configuration
 
 - Treat every tracked file and commit as public. Use `REPLACE_WITH_*` placeholders
