@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react';
-import type { RequestInput, RequestSummary, ShopMenu } from './api';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ApiError,
+  type RequestEditLine,
+  type RequestInput,
+  type RequestSummary,
+  type ShopMenu,
+} from './api';
 import { TextField } from './design-system/TextField';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
@@ -8,20 +14,59 @@ export type RequestActions = {
   menus: () => Promise<ShopMenu[]>;
   load: () => Promise<RequestSummary | null>;
   submit: (lines: RequestInput[]) => Promise<RequestSummary>;
+  edit: (
+    saved: RequestSummary,
+    lines: RequestEditLine[],
+  ) => Promise<RequestSummary>;
+  withdraw: (saved: RequestSummary) => Promise<void>;
 };
+
+type DraftLine = RequestInput & {
+  key: string;
+  lineId?: string;
+  name: string;
+  unit_price: string;
+};
+
+const maxQuantity = 2147483647;
+const maxLines = 200;
+
+function requestInput({
+  item_id,
+  quantity,
+  note,
+  coffee_choice,
+}: DraftLine): RequestInput {
+  return { item_id, quantity, note, coffee_choice };
+}
+
+function draftTotal(lines: DraftLine[]) {
+  const cents = lines.reduce(
+    (sum, line) =>
+      sum +
+      BigInt(Math.round(Number(line.unit_price) * 100)) * BigInt(line.quantity),
+    0n,
+  );
+  return `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
+}
 
 export function RequestPanel({
   locked,
   actions,
+  onConflict,
 }: {
   locked: boolean;
   actions: RequestActions;
+  onConflict?: (message: string) => void;
 }) {
   const [menus, setMenus] = useState<ShopMenu[]>([]);
   const [saved, setSaved] = useState<RequestSummary | null>();
-  const [draft, setDraft] = useState<
-    (RequestInput & { name: string; unit_price: string })[]
-  >([]);
+  const [draft, setDraft] = useState<DraftLine[]>([]);
+  const [editing, setEditing] = useState<RequestSummary>();
+  const [confirming, setConfirming] = useState<RequestSummary>();
+  const [requestError, setRequestError] = useState('');
+  const [blocked, setBlocked] = useState(false);
+  const mutation = useRef({ version: 0, pending: false });
   const [itemId, setItemId] = useState('');
   const [choice, setChoice] = useState<'blend' | 'specialty'>('specialty');
   const [quantity, setQuantity] = useState('1');
@@ -32,19 +77,22 @@ export function RequestPanel({
     let live = true;
     let refreshing = false;
     async function refresh() {
-      if (refreshing) return;
+      if (refreshing || mutation.current.pending) return;
       refreshing = true;
+      const version = mutation.current.version;
       try {
         const [rows, request] = await Promise.all([
           actions.menus(),
           actions.load(),
         ]);
-        if (live) {
+        if (live && mutation.current.version === version) {
           setMenus(rows);
           setSaved(request);
+          setRequestError('');
         }
       } catch {
-        if (live) setError('Could not load your request. Refresh to retry.');
+        if (live && mutation.current.version === version)
+          setRequestError('Could not load your request. Refresh to retry.');
       } finally {
         refreshing = false;
       }
@@ -71,90 +119,300 @@ export function RequestPanel({
       ? item[`${choice}_price`]
       : item.price
     : null;
-  const total =
-    saved?.estimated_total ||
-    (
-      draft.reduce(
-        (sum, line) =>
-          sum + Math.round(Number(line.unit_price) * 100) * line.quantity,
-        0,
-      ) / 100
-    ).toFixed(2);
-  async function submit() {
+  const closed = locked || blocked;
+  const sameVersion = (base: RequestSummary) =>
+    base.id === saved?.id && base.revision === saved.revision;
+  const stale =
+    (editing && !sameVersion(editing)) ||
+    (confirming && !sameVersion(confirming));
+  const isEditing = !!editing && !stale && !closed;
+  const adding = (saved === null && !editing) || isEditing;
+  const draftLines = draft.map((line) => {
+    if (line.lineId) return line;
+    const current = items.find((row) => row.id === line.item_id);
+    const currentPrice =
+      current &&
+      (line.coffee_choice
+        ? current[`${line.coffee_choice}_price`]
+        : current.price);
+    return current && currentPrice
+      ? { ...line, name: current.name, unit_price: currentPrice }
+      : line;
+  });
+  const lines =
+    saved && !isEditing
+      ? saved.lines.map((line) => ({ ...line, key: line.id, lineId: line.id }))
+      : editing && !isEditing
+        ? []
+        : draftLines;
+  const lineState = (line: DraftLine) => {
+    const savedLine = saved?.lines.find((row) => row.id === line.lineId);
+    const unavailable =
+      savedLine?.unavailable ??
+      !items.some(
+        (row) =>
+          row.id === line.item_id &&
+          (row.kind === 'coffee') === !!line.coffee_choice,
+      );
+    return {
+      unavailable,
+      max: unavailable && savedLine ? savedLine.quantity : maxQuantity,
+    };
+  };
+  const validDraft =
+    draft.length > 0 &&
+    draft.every((line) => {
+      const { unavailable, max } = lineState(line);
+      return (
+        line.quantity >= 1 &&
+        line.quantity <= max &&
+        (!unavailable || !!line.lineId)
+      );
+    });
+
+  function startEdit(request: RequestSummary) {
+    setError('');
+    setDraft(
+      request.lines.map((line) => ({ ...line, key: line.id, lineId: line.id })),
+    );
+    setEditing(request);
+    setConfirming(undefined);
+  }
+
+  async function save(action: () => Promise<RequestSummary | null>) {
+    mutation.current.version += 1;
+    mutation.current.pending = true;
     setPending(true);
     setError('');
     try {
-      setSaved(
-        await actions.submit(
-          draft.map(({ item_id, quantity, coffee_choice, note }) => ({
-            item_id,
-            quantity,
-            coffee_choice,
-            note,
-          })),
-        ),
-      );
+      setSaved(await action());
+      setDraft([]);
+      setEditing(undefined);
+      setConfirming(undefined);
     } catch (problem) {
-      setError(
+      const message =
         problem instanceof Error
           ? problem.message
-          : 'Could not submit. Try again.',
-      );
-      try {
-        setSaved(await actions.load());
-        setMenus(await actions.menus());
-      } catch {
-        /* Preserve draft while reconnecting. */
+          : 'Could not save your request. Try again.';
+      setError(message);
+      if (problem instanceof ApiError && problem.status === 409) {
+        if (message === 'Requests are closed for this run.') setBlocked(true);
+        onConflict?.(message);
       }
+      try {
+        const [latest, currentMenus] = await Promise.all([
+          actions.load(),
+          actions.menus(),
+        ]);
+        setSaved(latest);
+        setMenus(currentMenus);
+        if (
+          editing &&
+          (latest?.id !== editing.id || latest.revision !== editing.revision)
+        ) {
+          setEditing(undefined);
+          setDraft([]);
+        }
+      } catch {
+        /* Keep the last loaded request while reconnecting. */
+      }
+      setConfirming(undefined);
     } finally {
+      mutation.current.pending = false;
       setPending(false);
     }
   }
+
   return (
     <Postcard>
       <section className="stack" aria-label="Your request">
-        <h3>{saved ? 'Submitted request' : 'Your request draft'}</h3>
-        {error && (
+        <h3>
+          {isEditing
+            ? 'Edit request'
+            : saved
+              ? 'Submitted request'
+              : 'Your request draft'}
+        </h3>
+        {(error || requestError || stale) && (
           <p role="alert" className="alert">
-            {error}
+            {error ||
+              requestError ||
+              'Your submitted request changed. Review the latest request.'}
           </p>
         )}
-        {locked && <p>Requests are closed for this run.</p>}
-        {saved === undefined && !error && (
+        {closed && <p>Requests are closed for this run.</p>}
+        {saved === undefined && !requestError && (
           <p role="status">Loading your request…</p>
         )}
-        {(saved?.lines || draft).map((line, index) => (
-          <div key={index}>
-            <p>
-              {line.quantity} × {line.name}
-              {line.coffee_choice ? ` · ${line.coffee_choice}` : ''} ·{' '}
-              {line.unit_price} RSD
-            </p>
-            {line.note && <p>{line.note}</p>}
-            {!saved && (
+        {lines.map((line, index) => {
+          const { unavailable, max } = lineState(line);
+          return (
+            <div key={line.key} className={isEditing ? 'stack' : undefined}>
+              <p>
+                {line.quantity} × {line.name}
+                {line.coffee_choice ? ` · ${line.coffee_choice}` : ''} ·{' '}
+                {line.unit_price} RSD
+                {isEditing && line.lineId && ' · Saved price'}
+              </p>
+              {unavailable && (
+                <p>
+                  {line.lineId
+                    ? isEditing
+                      ? 'Unavailable. You can reduce or remove this line.'
+                      : 'Unavailable'
+                    : 'Unavailable. Remove this line to continue.'}
+                </p>
+              )}
+              {isEditing ? (
+                <>
+                  <TextField
+                    label={`Quantity for line ${index + 1}`}
+                    type="number"
+                    min={1}
+                    max={max}
+                    step={1}
+                    value={line.quantity || ''}
+                    disabled={pending}
+                    error={
+                      line.quantity < 1 || line.quantity > max
+                        ? `Enter a whole number from 1 to ${max}.`
+                        : undefined
+                    }
+                    onChange={(event) => {
+                      const value = event.target.valueAsNumber;
+                      setDraft((rows) =>
+                        rows.map((row) =>
+                          row.key === line.key
+                            ? {
+                                ...row,
+                                quantity:
+                                  Number.isInteger(value) && value > 0
+                                    ? value
+                                    : 0,
+                              }
+                            : row,
+                        ),
+                      );
+                    }}
+                  />
+                  <TextField
+                    label={`Note for line ${index + 1}`}
+                    maxLength={500}
+                    value={line.note}
+                    disabled={pending}
+                    onChange={(event) =>
+                      setDraft((rows) =>
+                        rows.map((row) =>
+                          row.key === line.key
+                            ? { ...row, note: event.target.value }
+                            : row,
+                        ),
+                      )
+                    }
+                  />
+                </>
+              ) : (
+                line.note && <p>{line.note}</p>
+              )}
+              {adding && (
+                <Button
+                  variant="secondary"
+                  disabled={closed || pending}
+                  onClick={() =>
+                    setDraft((rows) =>
+                      rows.filter((row) => row.key !== line.key),
+                    )
+                  }
+                >
+                  Remove line {index + 1}
+                </Button>
+              )}
+            </div>
+          );
+        })}
+        <p>
+          Estimated total:{' '}
+          {saved && !isEditing ? saved.estimated_total : draftTotal(lines)} RSD
+        </p>
+        {saved &&
+          !closed &&
+          !isEditing &&
+          (confirming && !stale ? (
+            <div className="stack">
+              <p>Withdraw your submitted request from this run?</p>
               <Button
-                variant="secondary"
-                disabled={locked || pending}
+                disabled={pending}
                 onClick={() =>
-                  setDraft((rows) => rows.filter((_, i) => i !== index))
+                  void save(async () => {
+                    await actions.withdraw(confirming);
+                    return null;
+                  })
                 }
               >
-                Remove line {index + 1}
+                {pending ? 'Withdrawing…' : 'Confirm withdrawal'}
               </Button>
-            )}
-          </div>
-        ))}
-        <p>Estimated total: {total} RSD</p>
-        {!saved && saved !== undefined && (
+              <Button
+                variant="secondary"
+                disabled={pending}
+                onClick={() => setConfirming(undefined)}
+              >
+                Keep request
+              </Button>
+            </div>
+          ) : (
+            <div className="run-actions">
+              <Button
+                variant="secondary"
+                disabled={pending}
+                onClick={() => startEdit(saved)}
+              >
+                Edit request
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={pending}
+                onClick={() => {
+                  setError('');
+                  setEditing(undefined);
+                  setDraft([]);
+                  setConfirming(saved);
+                }}
+              >
+                Withdraw request
+              </Button>
+            </div>
+          ))}
+        {stale && !saved && editing && (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setDraft([]);
+              setEditing(undefined);
+              setError('');
+            }}
+          >
+            Start a new request
+          </Button>
+        )}
+        {adding && (
           <>
             <form
               className="stack"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!item || !price) return;
+                if (
+                  !item ||
+                  !price ||
+                  closed ||
+                  pending ||
+                  draft.length >= maxLines
+                )
+                  return;
+                const key = crypto.randomUUID();
                 setDraft((rows) => [
                   ...rows,
                   {
+                    key,
                     item_id: item.id,
                     name: item.name,
                     unit_price: price,
@@ -167,7 +425,7 @@ export function RequestPanel({
                 setQuantity('1');
               }}
             >
-              <fieldset className="stack" disabled={locked || pending}>
+              <fieldset className="stack" disabled={closed || pending}>
                 <legend>Add an item</legend>
                 <label className="field">
                   Item
@@ -211,7 +469,7 @@ export function RequestPanel({
                   type="number"
                   required
                   min="1"
-                  max="2147483647"
+                  max={maxQuantity}
                   step="1"
                   value={quantity}
                   onChange={(event) => setQuantity(event.target.value)}
@@ -222,21 +480,67 @@ export function RequestPanel({
                   value={note}
                   onChange={(event) => setNote(event.target.value)}
                 />
-                <Button type="submit" disabled={!item}>
+                <Button
+                  type="submit"
+                  disabled={!item || draft.length >= maxLines}
+                >
                   Add line
                 </Button>
               </fieldset>
             </form>
-            <p>
-              Drafts are not submitted. Prices are confirmed by the server when
-              you submit.
-            </p>
+            {!isEditing && (
+              <p>
+                Drafts are not submitted. Prices are confirmed by the server
+                when you submit.
+              </p>
+            )}
+            {isEditing && !draft.length && (
+              <p>
+                Add a line to save, or cancel editing to withdraw your request.
+              </p>
+            )}
             <Button
-              disabled={locked || pending || !draft.length}
-              onClick={() => void submit()}
+              disabled={closed || pending || !validDraft}
+              onClick={() =>
+                void save(() =>
+                  isEditing
+                    ? actions.edit(
+                        editing,
+                        draft.map((line) =>
+                          line.lineId
+                            ? {
+                                line_id: line.lineId,
+                                quantity: line.quantity,
+                                note: line.note,
+                              }
+                            : requestInput(line),
+                        ),
+                      )
+                    : actions.submit(draft.map(requestInput)),
+                )
+              }
             >
-              {pending ? 'Submitting…' : 'Submit request'}
+              {isEditing
+                ? pending
+                  ? 'Saving…'
+                  : 'Save changes'
+                : pending
+                  ? 'Submitting…'
+                  : 'Submit request'}
             </Button>
+            {isEditing && (
+              <Button
+                variant="secondary"
+                disabled={pending}
+                onClick={() => {
+                  setEditing(undefined);
+                  setDraft([]);
+                  setError('');
+                }}
+              >
+                Cancel editing
+              </Button>
+            )}
           </>
         )}
       </section>

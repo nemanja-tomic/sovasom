@@ -4,9 +4,22 @@ export type RequestInput = {
   coffee_choice: 'blend' | 'specialty' | null;
   note: string;
 };
+export type RequestEditLine =
+  | RequestInput
+  | (Pick<RequestInput, 'quantity' | 'note'> & { line_id: string });
+
+export type SavedRequestLine = RequestInput & {
+  id: string;
+  name: string;
+  shop: string;
+  unit_price: string;
+  unavailable: boolean;
+};
+
 export type RequestSummary = {
   id: string;
-  lines: (RequestInput & { name: string; shop: string; unit_price: string })[];
+  revision: number;
+  lines: SavedRequestLine[];
   estimated_total: string;
 };
 export type ItemValues = {
@@ -87,6 +100,22 @@ export const api = {
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: JSON.stringify({ lines }),
     }),
+  editRequest: (
+    csrf: string,
+    runId: string,
+    saved: RequestSummary,
+    lines: RequestEditLine[],
+  ) =>
+    request<RequestSummary>(`/office/runs/${runId}/request/${saved.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ revision: saved.revision, lines }),
+    }),
+  withdrawRequest: (csrf: string, runId: string, saved: RequestSummary) =>
+    request<void>(
+      `/office/runs/${runId}/request/${saved.id}?revision=${saved.revision}`,
+      { method: 'DELETE', headers: { 'X-CSRF-Token': csrf } },
+    ),
   activeRun: () => request<OfficeRun | null>('/office/runs/active'),
   announceRun: (csrf: string, duration_minutes: number) =>
     request<OfficeRun>('/office/runs', {

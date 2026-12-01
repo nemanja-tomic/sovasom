@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 for (const actor of ['runner', 'member']) {
-  test(`${actor} submits both shops and preserved summary survives reload and menu edits`, async ({
+  test(`${actor} edits, withdraws and re-submits a request after menu changes`, async ({
     page,
   }) => {
     await page.goto('/');
@@ -137,6 +137,7 @@ for (const actor of ['runner', 'member']) {
     await panel
       .getByRole('combobox', { name: 'Item', exact: true })
       .selectOption({ label: 'Request test coffee' });
+    await panel.getByLabel('Quantity', { exact: true }).fill('2');
     await panel.getByLabel('Note', { exact: true }).fill('No sugar');
     await panel.getByRole('button', { name: 'Add line', exact: true }).click();
     await panel
@@ -149,10 +150,10 @@ for (const actor of ['runner', 'member']) {
     await expect(
       panel.getByText('Submitted request', { exact: true }),
     ).toBeVisible();
-    await expect(panel.getByText('Estimated total: 330.00 RSD')).toBeVisible();
+    await expect(panel.getByText('Estimated total: 510.00 RSD')).toBeVisible();
     await administratorPage.evaluate(async (id) => {
       const identity = await (await fetch('/api/auth/session')).json();
-      await fetch(`/api/office/menus/coffee/items/${id}`, {
+      const retired = await fetch(`/api/office/menus/coffee/items/${id}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -165,13 +166,82 @@ for (const actor of ['runner', 'member']) {
           retired: true,
         }),
       });
+      const menus = await (await fetch('/api/office/menus')).json();
+      const bakery = menus.find((shop: { id: string }) => shop.id === 'bakery');
+      const pastry = bakery.items.find(
+        (item: { name: string; retired: boolean }) =>
+          item.name === 'Request test pastry' && !item.retired,
+      );
+      const repriced = await fetch(
+        `/api/office/menus/bakery/items/${pastry.id}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': identity.csrf_token,
+          },
+          body: JSON.stringify({
+            name: pastry.name,
+            kind: 'other',
+            price: '200',
+          }),
+        },
+      );
+      if (!retired.ok || !repriced.ok)
+        throw new Error('Could not change test menus.');
     }, itemId);
     await page.reload();
     await expect(
-      panel.getByText('1 × Request test coffee · specialty · 180.00 RSD'),
+      panel.getByText('2 × Request test coffee · specialty · 180.00 RSD'),
     ).toBeVisible();
     await expect(panel.getByText('No sugar', { exact: true })).toBeVisible();
-    await expect(panel.getByText('Estimated total: 330.00 RSD')).toBeVisible();
+    await expect(panel.getByText('Estimated total: 510.00 RSD')).toBeVisible();
+    await expect(panel.getByText('Unavailable', { exact: true })).toBeVisible();
+    await panel.getByRole('button', { name: 'Edit request' }).click();
+    const quantity = panel.getByLabel('Quantity for line 1', { exact: true });
+    const save = panel.getByRole('button', { name: 'Save changes' });
+    await quantity.fill('3');
+    await expect(save).toBeDisabled();
+    await quantity.fill('1');
+    await panel.getByLabel('Note for line 1', { exact: true }).fill('No milk');
+    const items = panel.getByRole('combobox', { name: 'Item', exact: true });
+    await expect(
+      items.getByRole('option', {
+        name: /request test coffee|renamed retired coffee/i,
+      }),
+    ).toHaveCount(0);
+    await items.selectOption({ label: 'Request test pastry' });
+    await panel.getByRole('button', { name: 'Add line', exact: true }).click();
+    await expect(panel.getByText('Estimated total: 530.00 RSD')).toBeVisible();
+    await save.click();
+    await expect(
+      panel.getByRole('button', { name: 'Edit request' }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(panel.getByText('No milk', { exact: true })).toBeVisible();
+    await expect(
+      panel.getByText('1 × Request test pastry · 150.00 RSD'),
+    ).toBeVisible();
+    await expect(
+      panel.getByText('1 × Request test pastry · 200.00 RSD'),
+    ).toBeVisible();
+    await panel.getByRole('button', { name: 'Withdraw request' }).click();
+    await panel.getByRole('button', { name: 'Confirm withdrawal' }).click();
+    await expect(
+      panel.getByText('Your request draft', { exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    await items.selectOption({ label: 'Request test pastry' });
+    await expect(
+      panel.getByRole('button', { name: 'Submit request' }),
+    ).toBeDisabled();
+    await panel.getByRole('button', { name: 'Add line', exact: true }).click();
+    await panel.getByRole('button', { name: 'Submit request' }).click();
+    await expect(
+      panel.getByRole('button', { name: 'Edit request' }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(panel.getByText('Estimated total: 200.00 RSD')).toBeVisible();
     await administratorPage
       .getByRole('button', { name: 'Cancel this run', exact: true })
       .click();

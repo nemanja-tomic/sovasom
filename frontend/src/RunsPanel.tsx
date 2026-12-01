@@ -145,6 +145,16 @@ export function RunsPanel({
     }
   }
 
+  async function refreshAfterRequestConflict(message: string) {
+    try {
+      const latest = await actions.load();
+      if (latest?.id !== run?.id) setNotice(message);
+      setRun(latest);
+    } catch {
+      // RequestPanel keeps the rejection visible while the office reconnects.
+    }
+  }
+
   const remaining =
     run && run.status === 'accepting' && now
       ? Math.max(0, Math.ceil((new Date(run.closes_at).getTime() - now) / 1000))
@@ -217,6 +227,9 @@ export function RunsPanel({
             <RequestPanel
               key={run.id}
               actions={requestActions}
+              onConflict={(message) =>
+                void refreshAfterRequestConflict(message)
+              }
               locked={run.status !== 'accepting' || (!!now && remaining === 0)}
             />
           )}

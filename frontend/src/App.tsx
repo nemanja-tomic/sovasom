@@ -9,7 +9,7 @@ import { Colleagues } from './Colleagues';
 import { OfficeHome } from './OfficeHome';
 import { ScreenMessage } from './ScreenMessage';
 import { SignIn } from './SignIn';
-import { RunsPanel } from './RunsPanel';
+import { RunsPanel, type RunActions } from './RunsPanel';
 
 type State = {
   page: 'loading' | 'signin' | 'home' | 'denied' | 'error' | 'setup';
@@ -21,14 +21,15 @@ export function App() {
   const [selfHandoff, setSelfHandoff] = useState<Handoff>();
   const [state, setState] = useState<State>({ page: 'loading' });
   const csrfToken = state.identity?.csrf_token;
-  const runActions = useMemo(
+  const runActions = useMemo<RunActions>(
     () => ({
       load: api.activeRun,
       requests: (id: string) => ({
         menus: api.menus,
         load: () => api.ownRequest(id),
-        submit: (lines: import('./api').RequestInput[]) =>
-          api.submitRequest(csrfToken!, id, lines),
+        submit: (lines) => api.submitRequest(csrfToken!, id, lines),
+        edit: (saved, lines) => api.editRequest(csrfToken!, id, saved, lines),
+        withdraw: (saved) => api.withdrawRequest(csrfToken!, id, saved),
       }),
       announce: (minutes: number) => api.announceRun(csrfToken!, minutes),
       cancel: (id: string, reason?: string) =>

@@ -1,4 +1,4 @@
-"""Durable requests and immutable, server-priced request lines."""
+"""Durable requests and server-priced request line snapshots."""
 
 import uuid
 from decimal import Decimal
@@ -14,6 +14,7 @@ class SubmittedRequest(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
     account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    revision: Mapped[int] = mapped_column(Integer, server_default="1")
 
 
 class RequestLine(Base):

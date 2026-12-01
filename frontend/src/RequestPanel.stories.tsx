@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { RequestPanel } from './RequestPanel';
+import { ApiError } from './api';
 import type { RequestSummary, ShopMenu } from './api';
 
 const menus: ShopMenu[] = [
@@ -40,9 +41,12 @@ const menus: ShopMenu[] = [
 ];
 const saved: RequestSummary = {
   id: 'request',
+  revision: 1,
   estimated_total: '440.00',
   lines: [
     {
+      id: 'specialty',
+      unavailable: false,
       item_id: 'coffee',
       name: 'Flat white',
       shop: 'coffee',
@@ -52,6 +56,8 @@ const saved: RequestSummary = {
       note: 'No sugar',
     },
     {
+      id: 'blend',
+      unavailable: false,
       item_id: 'coffee',
       name: 'Flat white',
       shop: 'coffee',
@@ -71,6 +77,8 @@ const meta = {
       menus: async () => menus,
       load: async () => null,
       submit: async () => saved,
+      edit: async () => saved,
+      withdraw: async () => {},
     },
   },
 } satisfies Meta<typeof RequestPanel>;
@@ -134,4 +142,71 @@ export const Pending: Story = {
   args: {
     actions: { ...meta.args.actions, submit: () => new Promise(() => {}) },
   },
+};
+
+const preserved: RequestSummary = {
+  ...saved,
+  estimated_total: '740.00',
+  lines: [
+    {
+      ...saved.lines[0],
+      item_id: 'retired-flat-white',
+      name: 'Original flat white',
+      unit_price: '275.00',
+      quantity: 2,
+      unavailable: true,
+    },
+    saved.lines[1],
+  ],
+};
+const startEdit: NonNullable<Story['play']> = async ({ canvas, userEvent }) => {
+  await userEvent.click(
+    await canvas.findByRole('button', { name: 'Edit request' }),
+  );
+};
+
+export const EditingSavedLines: Story = {
+  args: { actions: { ...meta.args.actions, load: async () => preserved } },
+  play: startEdit,
+};
+export const LockedSavedRequest: Story = {
+  args: { locked: true, actions: EditingSavedLines.args?.actions },
+};
+export const WithdrawalConfirmation: Story = {
+  args: Submitted.args,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Withdraw request' }),
+    );
+  },
+};
+export const EditConflict: Story = {
+  args: {
+    actions: {
+      ...meta.args.actions,
+      load: async () => saved,
+      edit: async () => {
+        throw new ApiError(409, 'Requests are closed for this run.');
+      },
+    },
+  },
+  play: async (context) => {
+    await startEdit(context);
+    await context.userEvent.click(
+      context.canvas.getByRole('button', { name: 'Save changes' }),
+    );
+    await context.canvas.findByRole('alert');
+  },
+};
+export const EditingError: Story = {
+  args: {
+    actions: {
+      ...meta.args.actions,
+      load: async () => saved,
+      edit: async () => {
+        throw new Error('Could not reach the office. Try again.');
+      },
+    },
+  },
+  play: EditConflict.play,
 };
