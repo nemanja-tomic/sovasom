@@ -10,12 +10,14 @@ export function OfficeHome({
   notice,
   colleagues,
   profile,
+  menus,
 }: {
   account: Account;
   onSignOut: () => Promise<void>;
   notice?: string;
   colleagues?: ReactNode;
   profile?: ReactNode;
+  menus?: ReactNode;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -74,6 +76,7 @@ export function OfficeHome({
             </div>
           </Postcard>
         </div>
+        {menus}
         {profile}
         {colleagues && <div className="colleagues">{colleagues}</div>}
         <p className="office-note muted">

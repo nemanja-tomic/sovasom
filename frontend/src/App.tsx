@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
 import { api, ApiError, type Handoff, type Identity } from './api';
+import { Menus } from './Menus';
 import { Profile } from './Profile';
 import { PasswordSetup } from './PasswordSetup';
 import { Colleagues } from './Colleagues';
@@ -142,6 +143,28 @@ export function App() {
         account={state.identity.account}
         onSignOut={signOut}
         notice={state.notice}
+        menus={
+          <Menus
+            load={api.menus}
+            save={
+              state.identity.account.is_menu_maintainer
+                ? (shop, id, values) =>
+                    api.saveMenuItem(
+                      state.identity!.csrf_token,
+                      shop,
+                      id,
+                      values,
+                    )
+                : undefined
+            }
+            reorder={
+              state.identity.account.is_menu_maintainer
+                ? (shop, ids) =>
+                    api.reorderMenu(state.identity!.csrf_token, shop, ids)
+                : undefined
+            }
+          />
+        }
         profile={
           <Profile
             account={state.identity.account}

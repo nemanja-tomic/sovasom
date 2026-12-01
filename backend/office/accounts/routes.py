@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 from datetime import timedelta
+from typing import Annotated
 
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -9,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from office.accounts.credentials import passwords
-from office.accounts.models import Account, LoginSession, Membership
+from office.accounts.models import Account, Installation, LoginSession, Membership
 from office.accounts.profiles import account_profile
 
 router = APIRouter(prefix="/api")
@@ -73,6 +74,24 @@ def office_member(
 ) -> Account:
     if account.temporary_password_expires_at is not None:
         raise HTTPException(403, "Choose a personal password before entering the office.")
+    return account
+
+
+def locked_office_member(
+    request: Request,
+    account: Annotated[Account, Depends(office_member)],
+    db: Annotated[Session, Depends(database)],
+    session: Annotated[LoginSession, Depends(current_session)],
+):
+    # Serialize permission-sensitive writes and recheck access after acquiring the lock.
+    db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
+    db.refresh(session)
+    db.refresh(account)
+    membership = db.get(Membership, account.id)
+    if session.revoked_at or session.expires_at <= request.app.state.now() or not account.enabled:
+        raise HTTPException(401, "Please sign in again.")
+    if not membership or not membership.active or account.temporary_password_expires_at:
+        raise HTTPException(403, "Office access unavailable.")
     return account
 
 

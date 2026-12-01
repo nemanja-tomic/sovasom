@@ -1,0 +1,130 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+
+test('maintained menus persist for members with independent coffee prices and denied writes', async ({
+  page,
+  browser,
+}) => {
+  const suffix = randomUUID().slice(0, 8);
+  const name = `Coffee ${suffix}`;
+  const bread = `Bread ${suffix}`;
+  await page.goto('/');
+  await page.getByLabel('Email', { exact: true }).fill('colleague@example.com');
+  await page
+    .getByLabel('Password', { exact: true })
+    .fill('synthetic password only');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Add item to Coffee shop' }).click();
+  await page.getByLabel('Item name').fill(name);
+  await page.getByLabel('Item kind').selectOption('coffee');
+  await page.getByLabel('Blend price (RSD)').fill('190');
+  await page.getByLabel('Specialty price (RSD)').fill('240');
+  await page.getByRole('button', { name: 'Save item', exact: true }).click();
+  let card = page.getByRole('region', { name, exact: true });
+  await expect(card.getByText('240.00 RSD')).toBeVisible();
+  await card.getByRole('radio', { name: 'Blend', exact: true }).click();
+  await expect(card.getByText('190.00 RSD')).toBeVisible();
+  await page.getByRole('button', { name: 'Add item to Coffee shop' }).click();
+  await page.getByLabel('Item name').fill(`Juice ${suffix}`);
+  await page.getByLabel('Price (RSD)', { exact: true }).fill('180');
+  await page.getByRole('button', { name: 'Save item', exact: true }).click();
+  await expect(
+    page
+      .getByRole('region', { name: `Juice ${suffix}`, exact: true })
+      .getByRole('radio'),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add item to Bakery' }).click();
+  await page.getByLabel('Item name').fill(bread);
+  await page.getByLabel('Price (RSD)', { exact: true }).fill('120');
+  await page.getByRole('button', { name: 'Save item', exact: true }).click();
+  await expect(
+    page.getByRole('region', { name: bread, exact: true }).getByRole('radio'),
+  ).toHaveCount(0);
+  await card.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await page.getByLabel('Specialty price (RSD)').fill('260');
+  await page.getByRole('button', { name: 'Save item', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Menu item saved');
+  await card
+    .getByRole('button', { name: `Move ${name} down`, exact: true })
+    .click();
+  await expect(page.getByRole('status')).toHaveText('Menu order saved.');
+  await page.reload();
+  await expect(card).toBeVisible();
+  await expect(
+    card.locator('xpath=preceding-sibling::*[1]'),
+  ).toHaveAccessibleName(`Juice ${suffix}`);
+  await page.getByLabel('Display name', { exact: true }).fill('Menu browser');
+  const email = `menu-${suffix}@example.com`;
+  await page.getByLabel('Login email', { exact: true }).fill(email);
+  await page
+    .getByRole('button', { name: 'Add colleague', exact: true })
+    .click();
+  const temporary = await page.locator('.credential').innerText();
+  await page.getByRole('button', { name: 'I’ve saved it privately' }).click();
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const member = await context.newPage();
+  await member.goto(page.url());
+  await member.getByLabel('Email', { exact: true }).fill(email);
+  await member.getByLabel('Password', { exact: true }).fill(temporary);
+  await member.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await member
+    .getByLabel('New password', { exact: true })
+    .fill('synthetic menu member password');
+  await member
+    .getByLabel('Confirm password', { exact: true })
+    .fill('synthetic menu member password');
+  await member.getByRole('button', { name: 'Save personal password' }).click();
+  await member.getByLabel('Email', { exact: true }).fill(email);
+  await member
+    .getByLabel('Password', { exact: true })
+    .fill('synthetic menu member password');
+  await member.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(
+    member.getByRole('region', { name, exact: true }).getByText('260.00 RSD'),
+  ).toBeVisible();
+  await expect(member.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+  expect(
+    await member.evaluate(async () => {
+      const identity = await (await fetch('/api/auth/session')).json();
+      return (
+        await fetch('/api/office/menus/coffee/items', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': identity.csrf_token,
+          },
+          body: JSON.stringify({ name: 'Denied', kind: 'other', price: '100' }),
+        })
+      ).status;
+    }),
+  ).toBe(403);
+  card = page.getByRole('region', { name, exact: true });
+  await card.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await page.getByLabel('Available', { exact: true }).uncheck();
+  await page.getByRole('button', { name: 'Save item', exact: true }).click();
+  await expect(card.getByText('Currently unavailable')).toBeVisible();
+  await expect(
+    member
+      .getByRole('region', { name, exact: true })
+      .getByRole('radio', { name: 'Specialty' }),
+  ).toBeDisabled({ timeout: 12000 });
+  await card.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await page.getByLabel('Retired', { exact: true }).check();
+  await page.getByRole('button', { name: 'Save item', exact: true }).click();
+  await expect(card.getByText('Retired', { exact: true })).toBeVisible();
+  await expect(member.getByRole('region', { name, exact: true })).toHaveCount(
+    0,
+    { timeout: 12000 },
+  );
+  await expect(
+    member
+      .getByRole('region', { name: bread, exact: true })
+      .getByText('120.00 RSD'),
+  ).toBeVisible();
+  expect(
+    await member.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await context.close();
+});

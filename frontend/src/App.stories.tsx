@@ -30,7 +30,8 @@ export const Home: StoryObj<typeof App> = {
   beforeEach: () =>
     stubFetch(async (input) =>
       Response.json(
-        String(input).endsWith('/colleagues')
+        String(input).endsWith('/colleagues') ||
+          String(input).endsWith('/menus')
           ? []
           : String(input).endsWith('/home')
             ? {

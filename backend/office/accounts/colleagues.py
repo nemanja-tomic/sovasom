@@ -12,28 +12,17 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from office.accounts.models import Account, Grant, Installation, LoginSession, Membership
+from office.accounts.models import Account, Grant, Membership
 from office.accounts.profiles import account_profile
-from office.accounts.routes import current_session, database, office_member, passwords
+from office.accounts.routes import database, locked_office_member, passwords
 
 router = APIRouter(prefix="/api/office/colleagues")
 
 
 def administrator(
-    request: Request,
-    account: Annotated[Account, Depends(office_member)],
+    account: Annotated[Account, Depends(locked_office_member)],
     db: Annotated[Session, Depends(database)],
-    session: Annotated[LoginSession, Depends(current_session)],
 ):
-    # Serialize all grant mutations and recheck the actor after acquiring the lock.
-    db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
-    db.refresh(session)
-    db.refresh(account)
-    membership = db.get(Membership, account.id)
-    if session.revoked_at or session.expires_at <= request.app.state.now() or not account.enabled:
-        raise HTTPException(401, "Please sign in again.")
-    if not membership or not membership.active or account.temporary_password_expires_at:
-        raise HTTPException(403, "Office access unavailable.")
     if not db.get(Grant, (account.id, "administrator")):
         raise HTTPException(403, "Only office administrators can manage colleagues.")
     return account

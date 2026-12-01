@@ -306,3 +306,69 @@ input[type='checkbox'] {
   vertical-align: middle;
   margin-right: var(--space-1);
 }
+
+.menus {
+  margin-top: var(--space-5);
+}
+.menu-heading,
+.menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+.menu-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-3);
+}
+.menu-grid .postcard {
+  padding: var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.menu-price {
+  font-weight: 800;
+  font-size: 1.3rem;
+}
+.coffee-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  border: var(--border);
+  border-radius: 12px;
+  padding: var(--space-2);
+}
+.coffee-choice label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+}
+.coffee-choice input {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--plum);
+}
+.menu-editor {
+  padding: var(--space-3);
+  border: var(--border);
+  border-radius: var(--radius);
+  background: var(--peach);
+}
+.menu-editor fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.menu-editor select {
+  font: inherit;
+  max-width: 100%;
+  padding: var(--space-1);
+  color: var(--ink);
+  background: var(--paper);
+  border: var(--border);
+  border-radius: 12px;
+  min-height: 48px;
+}

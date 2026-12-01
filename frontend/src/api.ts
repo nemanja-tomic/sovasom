@@ -1,3 +1,15 @@
+export type ItemValues = {
+  name: string;
+  kind: 'coffee' | 'other';
+  price: string | null;
+  blend_price: string | null;
+  specialty_price: string | null;
+  available: boolean;
+  retired: boolean;
+};
+export type MenuItem = ItemValues & { id: string; position: number };
+export type ShopMenu = { id: string; name: string; items: MenuItem[] };
+
 export type Account = {
   id: string;
   email: string;
@@ -45,6 +57,24 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  menus: () => request<ShopMenu[]>('/office/menus'),
+  saveMenuItem: (
+    csrf: string,
+    shop: string,
+    id: string | undefined,
+    values: ItemValues,
+  ) =>
+    request<MenuItem>(`/office/menus/${shop}/items${id ? `/${id}` : ''}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify(values),
+    }),
+  reorderMenu: (csrf: string, shop: string, ids: string[]) =>
+    request<void>(`/office/menus/${shop}/items/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ ids }),
+    }),
   saveProfile: (csrf: string, display_name: string) =>
     request<Account>('/account/profile', {
       method: 'POST',
