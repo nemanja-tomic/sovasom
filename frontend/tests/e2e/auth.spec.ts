@@ -19,6 +19,16 @@ test('a colleague can sign in, reload and sign out', async ({
   context,
 }) => {
   await signIn(page);
+  const header = page.getByRole('banner');
+  await expect(header.getByText('SovaSom', { exact: true })).toBeVisible();
+  await expect(page).toHaveTitle('Office runs · SovaSom');
+  const favicon = page.locator('link[rel="icon"]');
+  const faviconResponse = await page.request.get(
+    await favicon.evaluate((link) => (link as HTMLLinkElement).href),
+  );
+  expect(faviconResponse.ok()).toBe(true);
+  expect(faviconResponse.headers()['content-type']).toContain('image/svg+xml');
+
   await expect(
     page.getByRole('heading', { name: 'No runs yet.' }),
   ).toBeVisible();
@@ -48,6 +58,14 @@ test('a colleague can sign in, reload and sign out', async ({
   await expect(
     page.getByRole('button', { name: 'Sign in', exact: true }),
   ).toBeVisible();
+  await expect(header.getByText('SovaSom', { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      header
+        .locator('img')
+        .evaluate((image) => (image as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0);
   await page.reload();
   await expect(
     page.getByRole('button', { name: 'Sign in', exact: true }),

@@ -1,10 +1,10 @@
+import mark from './design-system/sovasom-mark.svg';
+
 export function Brand() {
   return (
     <div className="brand">
-      out & about{' '}
-      <span className="brand-mark" aria-hidden="true">
-        ✳
-      </span>
+      <img src={mark} alt="" width={40} height={40} />
+      SovaSom
     </div>
   );
 }
