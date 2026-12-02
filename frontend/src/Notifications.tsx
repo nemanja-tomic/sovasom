@@ -120,8 +120,8 @@ export function Notifications({
               </label>
             ))}
             <p>
-              Closing reminders and joined-run updates will be available in a
-              later update.
+              Receive new runs, closing reminders and updates to runs you
+              joined.
             </p>
           </fieldset>
         )}

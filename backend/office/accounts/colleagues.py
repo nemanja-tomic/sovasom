@@ -153,7 +153,7 @@ def protect_last_administrator(db, account_id):
             raise HTTPException(409, "Keep at least one office administrator.")
 
 
-def end_membership(db: Session, account_id: uuid.UUID, clock: Callable[[], datetime]):
+def end_membership(db: Session, account_id: uuid.UUID, clock: Callable[[], datetime], actor_id):
     # The caller holds the installation lock. The account lock also excludes
     # login, so a concurrent login cannot create a session after revocation.
     account = lock_account(db, account_id)
@@ -165,7 +165,7 @@ def end_membership(db: Session, account_id: uuid.UUID, clock: Callable[[], datet
     close_due_runs(db, now, commit=False)
     run = db.scalar(select(Run).where(Run.status.in_(("accepting", "shopping"))))
     if run and run.runner_id == account_id:
-        cancel_active_run(db, run, now, "The runner's office membership ended.")
+        cancel_active_run(db, run, now, "The runner's office membership ended.", actor_id)
     elif run and run.status == "accepting":
         saved = db.scalar(
             select(SubmittedRequest).where(
@@ -189,7 +189,7 @@ def leave(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Annotated[Session, Depends(database)],
 ):
-    end_membership(db, actor.id, request.app.state.now)
+    end_membership(db, actor.id, request.app.state.now, actor.id)
 
 
 @router.post("/{account_id}/remove")
@@ -199,7 +199,7 @@ def remove(
     actor: Annotated[Account, Depends(administrator)],
     db: Annotated[Session, Depends(database)],
 ):
-    return end_membership(db, account_id, request.app.state.now)
+    return end_membership(db, account_id, request.app.state.now, actor.id)
 
 
 @router.post("/{account_id}/restore")

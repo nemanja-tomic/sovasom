@@ -2,12 +2,18 @@
 self.addEventListener('push', (event) => {
   const data = event.data ? event.data.json() : {};
   event.waitUntil(
-    self.registration.showNotification(data.title || 'Office run', {
-      body: data.body || 'Open the office for the current run.',
-      tag: data.tag || 'office-run',
-      icon: '/icon-192.png',
-      data: { url: data.url || '/' },
-    }),
+    Promise.all([
+      self.clients.matchAll({ type: 'window' }).then((clients) => {
+        for (const client of clients)
+          client.postMessage({ ...data, type: 'office-push' });
+      }),
+      self.registration.showNotification(data.title || 'Office run', {
+        body: data.body || 'Open the office for the current run.',
+        tag: data.tag || 'office-run',
+        icon: '/icon-192.png',
+        data: { url: data.url || '/' },
+      }),
+    ]),
   );
 });
 self.addEventListener('notificationclick', (event) => {

@@ -43,6 +43,33 @@ def enqueue_new_run(db, run, now):
             )
 
 
+def enqueue_joined_update(db, run, now, event_type, actor_id):
+    recipients = set(
+        db.scalars(select(SubmittedRequest.account_id).where(SubmittedRequest.run_id == run.id))
+    )
+    if event_type == "cancelled":
+        recipients.add(run.runner_id)
+    recipients.discard(actor_id)
+    for subscription in db.scalars(select(Subscription)):
+        session = db.get(LoginSession, subscription.session_hash)
+        if (
+            session
+            and session.account_id in recipients
+            and eligible(db, subscription, now, "joined_updates")
+        ):
+            db.add(
+                Delivery(
+                    run_id=run.id,
+                    subscription_id=subscription.id,
+                    category="joined_updates",
+                    event_key=str(run.revision),
+                    event_type=event_type,
+                    due_at=now,
+                    expires_at=now + timedelta(minutes=5),
+                )
+            )
+
+
 def reconcile_reminders(sessions, now):
     """Recompute unsent due times from current deadlines under the office lock.
 
@@ -139,12 +166,39 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
                 or not subscription
                 or not eligible(db, subscription, now, job.category)
                 or not run
-                or run.status != "accepting"
-                or run.closes_at <= now
+                or (
+                    job.category != "joined_updates"
+                    and (run.status != "accepting" or run.closes_at <= now)
+                )
             ):
                 job.completed_at = now
                 db.commit()
                 continue
+            if job.category == "joined_updates":
+                expected = {
+                    "deadline": "accepting",
+                    "closed": "shopping",
+                    "collected": "collected",
+                    "cancelled": "cancelled",
+                }
+                session = db.get(LoginSession, subscription.session_hash)
+                submitted = db.scalar(
+                    select(SubmittedRequest).where(
+                        SubmittedRequest.run_id == run.id,
+                        SubmittedRequest.account_id == session.account_id,
+                    )
+                )
+                if (
+                    run.status != expected.get(job.event_type)
+                    or (
+                        job.event_type == "deadline"
+                        and (str(run.revision) != job.event_key or run.closes_at <= now)
+                    )
+                    or (not submitted and job.event_type != "cancelled")
+                ):
+                    job.completed_at = now
+                    db.commit()
+                    continue
             if job.category == "closing_reminders":
                 session = db.get(LoginSession, subscription.session_hash)
                 submitted = db.scalar(
@@ -178,6 +232,33 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
                 payload.update(
                     title="Requests closing soon", body=run.title, tag=f"closing-reminder-{run.id}"
                 )
+            if job.category == "joined_updates":
+                titles = {
+                    "deadline": "Closing deadline changed",
+                    "closed": "Requests closed early",
+                    "collected": "Items collected",
+                    "cancelled": "Run cancelled",
+                }
+                payload.update(
+                    title=titles[job.event_type],
+                    body=run.title,
+                    tag=f"joined-{run.id}-{job.event_key}",
+                )
+                if job.event_type == "collected":
+                    from office.requests.models import RequestLine
+
+                    unavailable = db.scalar(
+                        select(RequestLine.id)
+                        .join(SubmittedRequest)
+                        .where(
+                            SubmittedRequest.run_id == run.id,
+                            SubmittedRequest.account_id == session.account_id,
+                            RequestLine.unavailable_quantity > 0,
+                        )
+                        .limit(1)
+                    )
+                    if unavailable:
+                        payload["body"] = "Some items were unavailable"
             try:
                 status = transport(
                     subscription, payload, max(1, int((job.expires_at - now).total_seconds()))

@@ -18,11 +18,14 @@ def close_requests(db: Session, run: Run, now: datetime):
         run.ended_at = now
 
 
-def cancel_active_run(db: Session, run: Run, now: datetime, reason: str | None):
+def cancel_active_run(db: Session, run: Run, now: datetime, reason: str | None, actor_id):
     run.status = "cancelled"
     run.cancelled_reason = reason
     run.ended_at = now
     run.revision += 1
+    from office.notifications.delivery import enqueue_joined_update
+
+    enqueue_joined_update(db, run, now, "cancelled", actor_id)
     job = db.scalar(select(RunCloseJob).where(RunCloseJob.run_id == run.id))
     if job and job.completed_at is None:
         job.completed_at = now

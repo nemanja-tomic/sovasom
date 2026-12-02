@@ -165,7 +165,9 @@ test('account categories, subscription ownership, audience and session revocatio
     );
     expect(reminder.payload.closes_at).toBe(changed.body.closes_at);
     await other.goto(reminder.payload.url);
-    await expect(other.getByText('Runner: Test colleague')).toBeVisible();
+    await expect(
+      other.getByText('Runner: Test colleague').first(),
+    ).toBeVisible();
     expect(
       (await api(other, `/office/runs/${run!.id}`, undefined, 'GET')).body.run
         .closes_at,
@@ -173,6 +175,69 @@ test('account categories, subscription ownership, audience and session revocatio
     await api(page, `/office/runs/${run!.id}/cancel`, {
       revision: run!.revision,
     });
+    // Joined-run lifecycle through the real recording worker, with two devices.
+    const item = (
+      await api(page, '/office/menus/bakery/items', {
+        name: 'Synthetic notification bread',
+        kind: 'other',
+        price: '100.00',
+      })
+    ).body;
+    run = (await api(page, '/office/runs', { duration_minutes: 15 })).body;
+    await expect.poll(() => records().length).toBe(2);
+    expect(
+      (
+        await api(other, `/office/runs/${run!.id}/request`, {
+          lines: [{ item_id: item.id, quantity: 1 }],
+        })
+      ).status,
+    ).toBe(201);
+    run = (
+      await api(
+        page,
+        `/office/runs/${run!.id}/deadline`,
+        {
+          revision: run!.revision,
+          duration_minutes: 20,
+        },
+        'PUT',
+      )
+    ).body;
+    await expect
+      .poll(
+        () =>
+          records().filter(
+            (r) => r.payload.title === 'Closing deadline changed',
+          ).length,
+      )
+      .toBe(2);
+    run = (
+      await api(page, `/office/runs/${run!.id}/close`, {
+        revision: run!.revision,
+      })
+    ).body;
+    await expect
+      .poll(
+        () =>
+          records().filter((r) => r.payload.title === 'Requests closed early')
+            .length,
+      )
+      .toBe(2);
+    run = (
+      await api(page, `/office/runs/${run!.id}/collect`, {
+        revision: run!.revision,
+      })
+    ).body;
+    await expect
+      .poll(
+        () =>
+          records().filter((r) => r.payload.title === 'Items collected').length,
+      )
+      .toBe(2);
+    await other.goto(`/?run=${run!.id}`);
+    await expect(
+      other.getByText('Collected', { exact: true }).first(),
+    ).toBeVisible();
     await api(other, '/auth/logout');
     run = (await api(page, '/office/runs', { duration_minutes: 15 })).body;
     // Wait beyond two worker polls; the revoked session must receive nothing.
@@ -194,7 +259,9 @@ test('account categories, subscription ownership, audience and session revocatio
     await new Promise((resolve) => setTimeout(resolve, 2200));
     expect(records()).toEqual([]);
     await page.goto(`/?run=${run!.id}`);
-    await expect(page.getByText('Runner: Test colleague')).toBeVisible();
+    await expect(
+      page.getByText('Runner: Test colleague').first(),
+    ).toBeVisible();
   } finally {
     if (run)
       await api(page, `/office/runs/${run.id}/cancel`, {

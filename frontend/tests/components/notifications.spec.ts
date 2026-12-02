@@ -31,3 +31,24 @@ for (const state of [
     await expect(page).toHaveScreenshot(`notifications-${state}.png`);
   });
 }
+
+test('foreground collection notice links to current run state', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=office-pushnotice--collected&viewMode=story',
+  );
+  await expect(
+    page.getByRole('link', { name: 'Items collected' }),
+  ).toHaveAttribute('href', '/?run=example-run');
+});
+
+test('@visual foreground collected notice', async ({ page }) => {
+  await page.goto(
+    '/iframe.html?id=office-pushnotice--collected&viewMode=story',
+  );
+  await expect(
+    page.getByRole('link', { name: 'Items collected' }),
+  ).toBeVisible();
+  await expect(page).toHaveScreenshot('foreground-collected.png');
+});

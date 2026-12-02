@@ -75,7 +75,17 @@ five times within five minutes (or the original closing deadline, whichever is s
 Closed or ended runs are suppressed. Provider 404/410 responses delete subscriptions;
 other permanent client errors stop retrying. Dispatch is best effort: a crash after
 external acceptance can duplicate a notification. A notification tag consolidates
-visible copies; no supplementary in-app push notice is emitted.
+visible copies. Open windows show a deduplicated supplementary notice for eight
+seconds; its link reloads current authorized run state.
+
+Joined-run updates are committed with deadline, early-close, collection and
+cancellation mutations. Submitted-request holders receive them except the actor;
+administrator cancellation also includes the runner. Membership departure applies
+the same audience rules and send-time access checks. Automatic empty cancellation
+and routine request or unavailable-quantity edits send no push. Collection says
+Items collected; only affected colleagues see Some items were unavailable, without
+item details. Each event expires after five minutes, and superseded deadlines or
+lifecycle states are suppressed.
 
 For isolated integration tests only, run `uv run --frozen python -m
 office.notifications.recording --output /tmp/office-push-recording.jsonl` with a

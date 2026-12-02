@@ -1,3 +1,4 @@
+import { PushNotice } from './PushNotice';
 import { Notifications } from './Notifications';
 import { inspectPush, enablePush, disablePush } from './push';
 import { useEffect, useMemo, useState } from 'react';
@@ -175,15 +176,18 @@ export function App() {
       <OfficeHome
         account={state.identity.account}
         runs={
-          <RunsPanel
-            linkedRunId={
-              new URLSearchParams(window.location.search).get('run') ??
-              undefined
-            }
-            accountId={state.identity.account.id}
-            administrator={state.identity.account.is_administrator}
-            actions={runActions}
-          />
+          <>
+            <PushNotice />
+            <RunsPanel
+              linkedRunId={
+                new URLSearchParams(window.location.search).get('run') ??
+                undefined
+              }
+              accountId={state.identity.account.id}
+              administrator={state.identity.account.is_administrator}
+              actions={runActions}
+            />
+          </>
         }
         onSignOut={signOut}
         notice={state.notice}

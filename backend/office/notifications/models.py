@@ -32,7 +32,9 @@ class Subscription(Base):
 class Delivery(Base):
     __tablename__ = "push_deliveries"
     __table_args__ = (
-        UniqueConstraint("run_id", "subscription_id", "category", name="uq_delivery_category"),
+        UniqueConstraint(
+            "run_id", "subscription_id", "category", "event_key", name="uq_delivery_category"
+        ),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
@@ -42,6 +44,8 @@ class Delivery(Base):
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     category: Mapped[str] = mapped_column(String(32), default="new_runs", server_default="new_runs")
+    event_key: Mapped[str] = mapped_column(String(64), default="initial", server_default="initial")
+    event_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     claim: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

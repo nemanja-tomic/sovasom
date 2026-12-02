@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from office.accounts.models import Account, Grant
 from office.accounts.routes import database, locked_office_member, office_member
-from office.notifications.delivery import enqueue_new_run
+from office.notifications.delivery import enqueue_joined_update, enqueue_new_run
 from office.notifications.models import Delivery
 from office.requests.models import RequestLine, SubmittedRequest
 from office.runs.details import request_rows, retained_requests, shopping_list
@@ -230,6 +230,7 @@ def change_deadline(
     ):
         delivery.due_at = max(now, run.closes_at - timedelta(minutes=2))
         delivery.expires_at = run.closes_at
+    enqueue_joined_update(db, run, now, "deadline", actor.id)
     db.commit()
     return serialize_run(run, db)
 
@@ -246,6 +247,8 @@ def close_run(
     run.closes_at = now
     close_requests(db, run, now)
     close_job(db, run.id).completed_at = now
+    if run.status == "shopping":
+        enqueue_joined_update(db, run, now, "closed", actor.id)
     db.commit()
     return serialize_run(run, db)
 
@@ -262,6 +265,7 @@ def collect_run(
     run.status = "collected"
     run.ended_at = now
     run.revision += 1
+    enqueue_joined_update(db, run, now, "collected", actor.id)
     db.commit()
     return serialize_run(run, db)
 
@@ -309,7 +313,7 @@ def cancel_run(
     db: Annotated[Session, Depends(database)],
 ):
     run, now = require_run(db, request, actor, run_id, values.revision, allow_admin=True)
-    cancel_active_run(db, run, now, values.reason)
+    cancel_active_run(db, run, now, values.reason, actor.id)
     db.commit()
     return serialize_run(run, db)
 
