@@ -21,6 +21,7 @@ type State = {
 };
 
 export function App() {
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [selfHandoff, setSelfHandoff] = useState<Handoff>();
   const [state, setState] = useState<State>({ page: 'loading' });
   const csrfToken = state.identity?.csrf_token;
@@ -186,6 +187,7 @@ export function App() {
               accountId={state.identity.account.id}
               administrator={state.identity.account.is_administrator}
               actions={runActions}
+              historyRevision={historyRevision}
             />
           </>
         }
@@ -270,6 +272,7 @@ export function App() {
               }
               deleteAccount={async (id) => {
                 await api.deleteAccount(state.identity!.csrf_token, id);
+                setHistoryRevision((revision) => revision + 1);
                 if (id === state.identity!.account.id) {
                   setState({
                     page: 'signin',

@@ -82,11 +82,13 @@ export function RunsPanel({
   administrator,
   actions,
   linkedRunId,
+  historyRevision,
 }: {
   accountId: string;
   administrator: boolean;
   actions: RunActions;
   linkedRunId?: string;
+  historyRevision?: number;
 }) {
   const [run, setRun] = useState<OfficeRun | null>();
   const [duration, setDuration] = useState(15);
@@ -116,29 +118,44 @@ export function RunsPanel({
   const [loadingHistoryDetailId, setLoadingHistoryDetailId] =
     useState<string>();
   const [historyDetailErrorId, setHistoryDetailErrorId] = useState<string>();
+  const expandedHistory = useRef<string | undefined>(undefined);
   const historyCursor = useRef<RunHistoryCursor | null>(null);
   const historyRows = useRef<OfficeRun[]>([]);
+  const historyRefresh = useRef(0);
   const activeId = useRef<string | undefined>(undefined);
   const endedId = useRef<string | undefined>(undefined);
   const refreshSequence = useRef(0);
   const saving = useRef(false);
   const invalidateRefresh = useCallback(() => {
     refreshSequence.current++;
+    historyRefresh.current++;
   }, []);
 
   const loadLatestHistory = useCallback(async () => {
-    setHistoryLoading(true);
+    const request = ++historyRefresh.current;
+    const previousRows = historyRows.current;
     try {
-      const page = await actions.history();
-      historyRows.current = page.runs;
-      setHistoryRuns(page.runs);
+      let page = await actions.history();
+      const rows = [...page.runs];
+      while (page.next_cursor && rows.length < previousRows.length) {
+        page = await actions.history(page.next_cursor);
+        rows.push(...page.runs);
+      }
+      if (
+        request !== historyRefresh.current ||
+        historyRows.current !== previousRows
+      )
+        return;
+      historyRows.current = rows;
+      setHistoryRuns(rows);
       historyCursor.current = page.next_cursor;
       setHistoryHasMore(!!page.next_cursor);
       setHistoryError('');
     } catch {
-      setHistoryError('Could not load run history. Try again.');
+      if (request === historyRefresh.current)
+        setHistoryError('Could not load run history. Try again.');
     } finally {
-      setHistoryLoading(false);
+      if (request === historyRefresh.current) setHistoryLoading(false);
     }
   }, [actions]);
 
@@ -154,35 +171,39 @@ export function RunsPanel({
       }
       activeId.current = latest?.id;
       setRun(latest);
-      const detailIds = [...new Set([endedId.current, linkedRunId])].filter(
-        (id): id is string => !!id && id !== latest?.id,
-      );
+      const terminalIds = [endedId.current, linkedRunId];
+      const detailIds = [
+        ...new Set([...terminalIds, expandedHistory.current]),
+      ].filter((id): id is string => !!id && id !== latest?.id);
       if (detailIds.length) {
         const details = await Promise.allSettled(detailIds.map(actions.detail));
         if (sequence !== refreshSequence.current) return;
+        const terminalDetails = details.flatMap((detail) =>
+          detail.status === 'fulfilled' && isTerminal(detail.value.run)
+            ? [detail.value]
+            : [],
+        );
         setTerminalRuns(
-          details.flatMap((detail) =>
-            detail.status === 'fulfilled' && isTerminal(detail.value.run)
-              ? [detail.value]
-              : [],
-          ),
+          terminalDetails.filter(({ run }) => terminalIds.includes(run.id)),
         );
-        const linkedDetail = details.find(
-          (detail) =>
-            detail.status === 'fulfilled' &&
-            detail.value.run.id === linkedRunId,
-        );
-        if (linkedDetail?.status === 'fulfilled') {
+        if (terminalDetails.length)
           setHistoryDetails((current) => ({
             ...current,
-            [linkedDetail.value.run.id]: linkedDetail.value,
+            ...Object.fromEntries(
+              terminalDetails.map((detail) => [detail.run.id, detail]),
+            ),
           }));
-          setExpandedHistoryId(linkedDetail.value.run.id);
+        if (
+          linkedRunId &&
+          !expandedHistory.current &&
+          terminalDetails.some(({ run }) => run.id === linkedRunId)
+        ) {
+          expandedHistory.current = linkedRunId;
+          setExpandedHistoryId(linkedRunId);
         }
         const failure = details.find((detail) => detail.status === 'rejected');
         if (failure) throw failure.reason;
       }
-      if (endedActiveRun) void loadLatestHistory();
       setRefreshError('');
     } catch (problem) {
       if (sequence !== refreshSequence.current) return;
@@ -192,7 +213,7 @@ export function RunsPanel({
           : 'Could not refresh office runs. Reconnecting…',
       );
     }
-  }, [actions, linkedRunId, loadLatestHistory]);
+  }, [actions, linkedRunId]);
 
   const loadMoreHistory = useCallback(async () => {
     if (!historyCursor.current || historyLoadingMore) return;
@@ -218,17 +239,19 @@ export function RunsPanel({
   }, [actions, historyLoadingMore]);
 
   useEffect(() => {
+    let live = true;
     let refreshing = false;
     async function sync() {
       if (saving.current || refreshing) return;
       refreshing = true;
       try {
         await refresh();
+        if (live) await loadLatestHistory();
       } finally {
         refreshing = false;
       }
     }
-    void sync().then(() => loadLatestHistory());
+    void sync();
     const poll = window.setInterval(() => {
       if (document.visibilityState === 'visible') void sync();
     }, 5000);
@@ -236,13 +259,14 @@ export function RunsPanel({
     window.addEventListener('focus', sync);
     window.addEventListener('online', sync);
     return () => {
+      live = false;
       invalidateRefresh();
       window.clearInterval(poll);
       window.clearInterval(tick);
       window.removeEventListener('focus', sync);
       window.removeEventListener('online', sync);
     };
-  }, [invalidateRefresh, loadLatestHistory, refresh]);
+  }, [historyRevision, invalidateRefresh, loadLatestHistory, refresh]);
 
   const requestRunId = run?.id;
   const requestActions = useMemo(
@@ -318,12 +342,13 @@ export function RunsPanel({
 
   async function toggleHistoryDetails(id: string) {
     if (expandedHistoryId === id) {
+      expandedHistory.current = undefined;
       setExpandedHistoryId(undefined);
       return;
     }
+    expandedHistory.current = id;
     setExpandedHistoryId(id);
     setHistoryDetailErrorId(undefined);
-    if (historyDetails[id]) return;
     setLoadingHistoryDetailId(id);
     try {
       const detail = await actions.detail(id);
@@ -808,7 +833,11 @@ export function RunsPanel({
           <p>No completed or cancelled runs yet.</p>
         )}
         {historyRuns.map((historyRun) => {
-          const detail = historyDetails[historyRun.id];
+          const detail =
+            loadingHistoryDetailId !== historyRun.id &&
+            historyDetailErrorId !== historyRun.id
+              ? historyDetails[historyRun.id]
+              : undefined;
           const expanded = expandedHistoryId === historyRun.id;
           return (
             <Postcard

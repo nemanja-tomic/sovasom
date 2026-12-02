@@ -95,6 +95,16 @@ test('account deletion ends sessions and anonymizes shared history', async ({
       lines: [{ name: item, quantity: 1, note }],
     });
 
+    const history = page.getByRole('region', { name: 'Run history' });
+    const retained = history.locator('.terminal-run').filter({
+      has: page.locator(`a[href="?run=${sharedRun.id}"]`),
+    });
+    await retained.getByRole('button', { name: 'Show details' }).click();
+    await retained
+      .getByText('Deletion test colleague’s request', { exact: true })
+      .click();
+    await expect(retained.getByText(note, { exact: true })).toBeVisible();
+
     await member.reload();
     await member
       .getByRole('button', { name: 'Announce a 15-minute run' })
@@ -116,6 +126,10 @@ test('account deletion ends sessions and anonymizes shared history', async ({
       .click();
     await expect(page.getByText('Account permanently deleted.')).toBeVisible();
     await expect(card).toHaveCount(0);
+    await expect(
+      retained.getByText('Deleted colleague’s request', { exact: true }),
+    ).toBeVisible();
+    await expect(retained.getByText(note, { exact: true })).toHaveCount(0);
 
     for (const device of [member, secondDevice]) {
       expect((await device.request.get(activePath)).status()).toBe(401);

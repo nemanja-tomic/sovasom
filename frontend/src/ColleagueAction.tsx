@@ -8,7 +8,7 @@ const confirmationLabels = {
   delete: 'Permanently delete account',
 };
 
-export function MembershipAction({
+export function ColleagueAction({
   kind,
   name,
   disabled,

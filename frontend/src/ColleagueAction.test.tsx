@@ -1,12 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
-import { MembershipAction } from './MembershipAction';
+import { ColleagueAction } from './ColleagueAction';
 
 test('leaving warns about the active run and requires explicit confirmation', async () => {
   const user = userEvent.setup();
   const leave = vi.fn(async () => {});
-  render(<MembershipAction kind="leave" onConfirm={leave} />);
+  render(<ColleagueAction kind="leave" onConfirm={leave} />);
   await user.click(screen.getByRole('button', { name: 'Leave office' }));
   expect(
     screen.getByText(/active run you are running will be cancelled/),
@@ -21,7 +21,7 @@ test('leaving warns about the active run and requires explicit confirmation', as
 test('a rejected departure leaves the confirmation available', async () => {
   const user = userEvent.setup();
   render(
-    <MembershipAction
+    <ColleagueAction
       kind="leave"
       onConfirm={async () => {
         throw new Error('Keep at least one office administrator.');

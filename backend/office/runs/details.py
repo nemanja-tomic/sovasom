@@ -3,11 +3,13 @@ from sqlalchemy import func, select
 from office.accounts.models import Account
 from office.requests.models import RequestLine, SubmittedRequest
 
+DELETED_COLLEAGUE = "Deleted colleague"
+
 
 def request_rows(db, run_id):
     return db.execute(
         select(
-            SubmittedRequest, func.coalesce(Account.display_name, "Deleted colleague"), RequestLine
+            SubmittedRequest, func.coalesce(Account.display_name, DELETED_COLLEAGUE), RequestLine
         )
         .outerjoin(Account, Account.id == SubmittedRequest.account_id)
         .join(RequestLine, RequestLine.request_id == SubmittedRequest.id)

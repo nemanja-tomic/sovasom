@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Account, Colleague, Handoff, Permissions } from './api';
-import { MembershipAction } from './MembershipAction';
+import { ColleagueAction } from './ColleagueAction';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
 import { TextField } from './design-system/TextField';
@@ -264,7 +264,7 @@ export function Colleagues({
                 </>
               )}
               {changeMembership && person.id !== ownId && (
-                <MembershipAction
+                <ColleagueAction
                   key={membershipAction}
                   kind={membershipAction}
                   name={person.display_name}
@@ -292,7 +292,7 @@ export function Colleagues({
                 />
               )}
               {deleteAccount && (
-                <MembershipAction
+                <ColleagueAction
                   kind="delete"
                   name={person.display_name}
                   disabled={pending || !!handoff}

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { MembershipAction } from './MembershipAction';
+import { ColleagueAction } from './ColleagueAction';
 import type { Account } from './api';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
@@ -108,7 +108,7 @@ export function Profile({
           </Button>
         </form>
         {leaveOffice && (
-          <MembershipAction
+          <ColleagueAction
             kind="leave"
             disabled={pending}
             onConfirm={leaveOffice}

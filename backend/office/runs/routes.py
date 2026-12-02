@@ -10,11 +10,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from office.accounts.models import Account, Grant
-from office.accounts.routes import database, locked_office_member, office_member
+from office.accounts.routes import database, locked_office_member
 from office.notifications.delivery import enqueue_joined_update, enqueue_new_run
 from office.notifications.models import Delivery
 from office.requests.models import RequestLine, SubmittedRequest
-from office.runs.details import request_rows, retained_requests, shopping_list
+from office.runs.details import DELETED_COLLEAGUE, request_rows, retained_requests, shopping_list
 from office.runs.lifecycle import cancel_active_run, close_due_runs, close_requests
 from office.runs.models import Run, RunCloseJob
 
@@ -57,7 +57,7 @@ def serialize_run(run: Run, db: Session):
     return {
         "id": run.id,
         "runner_id": runner.id if runner else None,
-        "runner_name": runner.display_name if runner else "Deleted colleague",
+        "runner_name": runner.display_name if runner else DELETED_COLLEAGUE,
         "title": run.title,
         "status": run.status,
         "created_at": run.created_at.isoformat(),
@@ -320,7 +320,7 @@ def cancel_run(
 
 @router.get("/history")
 def history(
-    actor: Annotated[Account, Depends(office_member)],
+    actor: Annotated[Account, Depends(locked_office_member)],
     db: Annotated[Session, Depends(database)],
     before_ended_at: Annotated[datetime | None, Query()] = None,
     before_id: Annotated[UUID | None, Query()] = None,

@@ -153,3 +153,57 @@ def test_deleting_former_member_erases_push_registrations_and_preferences(office
             post(replacement, "/api/notifications/device", device(), method="put").status_code
             == 204
         )
+
+
+def test_history_read_rechecks_session_after_concurrent_deletion(office):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from typing import Annotated
+
+    from fastapi import Depends, Request
+    from office.accounts.models import LoginSession
+    from office.accounts.routes import (
+        authenticated_member,
+        current_session,
+        database,
+        office_member,
+    )
+    from sqlalchemy.orm import Session
+
+    admin, _, _ = office
+    token = sign_in(admin).json()["csrf_token"]
+    account_id = activate(admin, token, "history-reader@example.com")
+    authorized, resume = Event(), Event()
+
+    def pause_history(
+        request: Request,
+        session: Annotated[LoginSession, Depends(current_session)],
+        db: Annotated[Session, Depends(database)],
+    ):
+        account = office_member(authenticated_member(request, session, db))
+        if request.url.path == "/api/office/runs/history":
+            authorized.set()
+            assert resume.wait(timeout=10)
+        return account
+
+    admin.app.dependency_overrides[office_member] = pause_history
+    try:
+        with (
+            TestClient(admin.app, base_url="https://testserver") as member,
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            assert sign_in(member, email="history-reader@example.com", password=PASSWORD).is_success
+            history = pool.submit(member.get, "/api/office/runs/history")
+            try:
+                assert authorized.wait(timeout=10)
+                assert (
+                    mutate(
+                        admin, token, f"/api/office/colleagues/{account_id}/delete", CONFIRMATION
+                    ).status_code
+                    == 204
+                )
+            finally:
+                resume.set()
+            assert history.result(timeout=15).status_code == 401
+    finally:
+        admin.app.dependency_overrides.pop(office_member)

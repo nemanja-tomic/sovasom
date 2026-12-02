@@ -1,10 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Postcard } from './design-system/Postcard';
-import { MembershipAction } from './MembershipAction';
+import { ColleagueAction } from './ColleagueAction';
 
 export default {
-  title: 'Office/MembershipAction',
-  component: MembershipAction,
+  title: 'Office/ColleagueAction',
+  component: ColleagueAction,
   args: { kind: 'leave', onConfirm: async () => {} },
   decorators: [
     (Story) => (
@@ -15,19 +15,19 @@ export default {
       </main>
     ),
   ],
-} satisfies Meta<typeof MembershipAction>;
+} satisfies Meta<typeof ColleagueAction>;
 
-export const Leave: StoryObj<typeof MembershipAction> = {};
-export const Remove: StoryObj<typeof MembershipAction> = {
+export const Leave: StoryObj<typeof ColleagueAction> = {};
+export const Remove: StoryObj<typeof ColleagueAction> = {
   args: { kind: 'remove', name: 'Example colleague' },
 };
-export const Restore: StoryObj<typeof MembershipAction> = {
+export const Restore: StoryObj<typeof ColleagueAction> = {
   args: { kind: 'restore', name: 'Example colleague' },
 };
-export const Pending: StoryObj<typeof MembershipAction> = {
+export const Pending: StoryObj<typeof ColleagueAction> = {
   args: { onConfirm: () => new Promise(() => {}) },
 };
-export const LastAdministrator: StoryObj<typeof MembershipAction> = {
+export const LastAdministrator: StoryObj<typeof ColleagueAction> = {
   args: {
     onConfirm: async () => {
       throw new Error('Keep at least one office administrator.');
@@ -35,6 +35,13 @@ export const LastAdministrator: StoryObj<typeof MembershipAction> = {
   },
 };
 
-export const DeleteAccount: StoryObj<typeof MembershipAction> = {
+export const DeleteAccount: StoryObj<typeof ColleagueAction> = {
   args: { kind: 'delete', name: 'Example colleague' },
+};
+
+export const DeleteAccountPending: StoryObj<typeof ColleagueAction> = {
+  args: {
+    ...DeleteAccount.args,
+    onConfirm: () => new Promise(() => {}),
+  },
 };

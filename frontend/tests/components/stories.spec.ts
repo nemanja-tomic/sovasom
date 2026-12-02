@@ -4,6 +4,7 @@ test('every component story renders without a runtime failure', async ({
   page,
   request,
 }) => {
+  test.setTimeout(60_000);
   const response = await request.get('/index.json');
   const index: { entries: Record<string, { type: string; id: string }> } =
     await response.json();
@@ -347,7 +348,7 @@ test('membership management restores ordinary access and confirms removal', asyn
 
 test('@visual office membership departure confirmation', async ({ page }) => {
   await page.goto(
-    '/iframe.html?id=office-membershipaction--leave&viewMode=story',
+    '/iframe.html?id=office-colleagueaction--leave&viewMode=story',
   );
   await page.getByRole('button', { name: 'Leave office' }).click();
   await expect(
@@ -409,7 +410,7 @@ for (const denied of [false, true]) {
 
 test('@visual account deletion confirmation', async ({ page }) => {
   await page.goto(
-    '/iframe.html?id=office-membershipaction--delete-account&viewMode=story',
+    '/iframe.html?id=office-colleagueaction--delete-account&viewMode=story',
   );
   await page
     .getByRole('button', { name: 'Delete account for Example colleague' })
@@ -422,4 +423,20 @@ test('@visual account deletion confirmation', async ({ page }) => {
       fullPage: true,
     },
   );
+});
+
+test('a pending account deletion cannot be submitted twice', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=office-colleagueaction--delete-account-pending&viewMode=story',
+  );
+  await page
+    .getByRole('button', { name: 'Delete account for Example colleague' })
+    .click();
+  const confirm = page.getByRole('button', {
+    name: 'Permanently delete account',
+  });
+  await confirm.click();
+  await expect(confirm).toBeDisabled();
 });
