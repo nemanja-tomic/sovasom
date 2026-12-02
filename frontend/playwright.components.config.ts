@@ -1,10 +1,24 @@
 import { defineConfig } from '@playwright/test';
 import { playwrightArtifacts } from './playwright-artifacts.ts';
 
+// Checked-in baselines are rendered in the pinned Linux image used by CI.
+if (
+  process.platform !== 'linux' &&
+  process.argv.some(
+    (argument) =>
+      argument === '-u' || argument.startsWith('--update-snapshots'),
+  )
+) {
+  throw new Error(
+    'Update visual baselines in the pinned Linux Playwright container. See README.md.',
+  );
+}
+
 const artifacts = playwrightArtifacts('components');
 
 export default defineConfig({
   outputDir: artifacts.outputDir,
+  updateSnapshots: process.platform === 'linux' ? undefined : 'none',
   testDir: './tests/components',
   workers: 2,
   reporter: [

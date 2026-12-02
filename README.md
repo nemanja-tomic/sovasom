@@ -106,7 +106,7 @@ docker run --rm --ipc=host -e STORYBOOK_STATIC=1 -e CI=1 \
   node node_modules/@playwright/test/cli.js test --config playwright.components.config.ts
 ```
 
-Use `--grep @visual --update-snapshots` only for deliberate visual changes, and inspect every changed image before committing. Component interaction tests also run locally with `npm run test:storybook`. Every production component has stories, including pending, rejected, offline and access-loss states. Pre-commit blocks on frontend Prettier/ESLint/project type checking and backend Ruff.
+Use `--grep @visual --update-snapshots` only for deliberate visual changes, and inspect every changed image before committing. Snapshot updates are blocked outside Linux, and non-Linux runs cannot create missing baselines; use the container command above to keep the shared snapshots consistent with CI. Component interaction tests also run locally with `npm run test:storybook`. Every production component has stories, including pending, rejected, offline and access-loss states. Pre-commit blocks on frontend Prettier/ESLint/project type checking and backend Ruff.
 
 ### Interactive and focused verification
 

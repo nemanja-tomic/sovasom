@@ -38,3 +38,12 @@ expiry, send-time clock refresh, stale cancellation and provider endpoint remova
 Standards review: direct cryptography pin fixed; no remaining findings. Spec review: send-time
 clock and acceptance coverage findings fixed; no remaining findings. Actual Apple delivery and
 minimum/current real iPhone acceptance remain ticket 18. No real colleague pushes were sent.
+
+Follow-up build fix, 2 December 2026: the ten notification baselines were mistakenly
+created on macOS, while CI uses the pinned Linux Playwright image. Reproduced the exact
+screenshot failure in that image, regenerated only the ten affected snapshots there,
+and visually reviewed all changed images. The complete CI component command now passes
+all 110 tests, including the 50 previously mismatching existing-screen visuals. Added a
+non-Linux snapshot-writing guard and documented the required container workflow.
+Frontend formatting, ESLint, TypeScript, all 31 unit tests and the Storybook build pass.
+The native update command is rejected with a pointer to the container instructions.
