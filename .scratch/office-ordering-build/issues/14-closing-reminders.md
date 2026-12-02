@@ -15,3 +15,20 @@ Parent: [Approved office-ordering specification](../../office-ordering/spec.md)
 ## Implementation and verification context
 
 Use the approved spec and its resolved decision provenance as authority. No product discovery is required. Use existing shared design-system and application test seams where available; add only the pieces this slice needs. All application behavior is server-authorized and PostgreSQL-backed; applicable tests use synthetic isolated data and never notify colleagues. Add component stories and focused units with behavior changes, and run the relevant full-stack Playwright workflows before completion. Record checks that cannot run. Operational slices record equivalent plan/smoke/recovery evidence on isolated resources. Do not alter the parent spec or resolved decision tickets as part of claiming/completing this ticket.
+
+## Implementation notes — 2 December 2026
+
+Implemented durable colleague/run reminder decisions, category-specific device outbox,
+current-deadline reconciliation and dispatch authorization in the real worker. Deadline
+edits reschedule pending deliveries without resetting bounded attempts. Existing worker
+runs continuously, covering office hours and outstanding work outside that window.
+Added PostgreSQL concurrency, submission/withdrawal, short-run, category, multiple-device,
+cancellation/logout/expiry, rescheduling and interrupted-claim regression coverage;
+extended recording-worker Playwright flow with reminder/current-deadline navigation.
+
+Verification: full backend suite 196 passed; focused run/reminder suite 20 passed;
+frontend units 34 passed; Storybook 56 passed; Ruff, frontend formatting/lint/typecheck
+passed. Visual tests reported existing-screen snapshot differences; no baselines changed.
+Playwright MCP attempted the synthetic localhost installation but certificate rejection
+and then HTTP response failure blocked workflow execution. Full-stack recording-worker
+flow remains to be executed on a working isolated stack. No real notifications sent.
