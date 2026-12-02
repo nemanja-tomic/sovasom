@@ -13,6 +13,7 @@ export type SavedRequestLine = RequestInput & {
   name: string;
   shop: string;
   unit_price: string;
+  unavailable_quantity: number;
   unavailable: boolean;
 };
 
@@ -35,17 +36,34 @@ export type MenuItem = ItemValues & { id: string; position: number };
 export type ShopMenu = { id: string; name: string; items: MenuItem[] };
 type RequestLineDetails = Pick<
   SavedRequestLine,
-  'shop' | 'name' | 'coffee_choice' | 'note' | 'quantity'
+  | 'shop'
+  | 'name'
+  | 'coffee_choice'
+  | 'note'
+  | 'quantity'
+  | 'unavailable_quantity'
 >;
 export type ShoppingGroup = RequestLineDetails & {
   item_id: string;
+  unavailable_quantity: number;
+  collect_quantity: number;
   contributions: {
     request_id: string;
     name: string;
     quantity: number;
+    unavailable_quantity: number;
+    collect_quantity: number;
+    lines: {
+      id: string;
+      name: string;
+      quantity: number;
+      unavailable_quantity: number;
+      collect_quantity: number;
+    }[];
     submitted_names: Record<string, number>;
   }[];
 };
+export type RunHistoryCursor = { before_ended_at: string; before_id: string };
 export type OfficeRun = {
   id: string;
   runner_id: string;
@@ -59,6 +77,10 @@ export type OfficeRun = {
   cancelled_reason: string | null;
   ended_at: string | null;
   shopping?: ShoppingGroup[];
+};
+export type RunHistoryPage = {
+  runs: OfficeRun[];
+  next_cursor: RunHistoryCursor | null;
 };
 export type RunDetail = {
   run: OfficeRun;
@@ -179,6 +201,10 @@ export const api = {
       { method: 'DELETE', headers: { 'X-CSRF-Token': csrf } },
     ),
   activeRun: () => request<OfficeRun | null>('/office/runs/active'),
+  runHistory: (cursor?: RunHistoryCursor) => {
+    const query = cursor ? `?${new URLSearchParams(cursor).toString()}` : '';
+    return request<RunHistoryPage>(`/office/runs/history${query}`);
+  },
   runDetail: (id: string) =>
     request<RunDetail>(`/office/runs/${encodeURIComponent(id)}`),
   announceRun: (csrf: string, duration_minutes: number) =>
@@ -191,6 +217,21 @@ export const api = {
     changeRun(csrf, run, 'deadline', { duration_minutes }),
   closeRun: (csrf: string, run: OfficeRun) => changeRun(csrf, run, 'close'),
   collectRun: (csrf: string, run: OfficeRun) => changeRun(csrf, run, 'collect'),
+  setUnavailableQuantity: (
+    csrf: string,
+    run: OfficeRun,
+    requestId: string,
+    lineId: string,
+    quantity: number,
+  ) =>
+    request<OfficeRun>(
+      `/office/runs/${run.id}/requests/${requestId}/lines/${lineId}/unavailable`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ revision: run.revision, quantity }),
+      },
+    ),
   cancelRun: (csrf: string, run: OfficeRun, reason?: string) =>
     changeRun(csrf, run, 'cancel', { reason }),
   menus: () => request<ShopMenu[]>('/office/menus'),

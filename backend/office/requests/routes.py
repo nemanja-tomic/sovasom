@@ -78,6 +78,7 @@ def load_request_summary(db, run_id, account_id):
                 "name": row.name,
                 "coffee_choice": row.coffee_choice,
                 "quantity": row.quantity,
+                "unavailable_quantity": row.unavailable_quantity,
                 "note": row.note,
                 "unit_price": format(row.unit_price, ".2f"),
                 "unavailable": unavailable(item, row.coffee_choice),

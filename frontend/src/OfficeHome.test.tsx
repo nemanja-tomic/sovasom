@@ -27,12 +27,14 @@ test('the empty office offers a working run announcement action', async () => {
           administrator={false}
           actions={{
             load: async () => null,
+            history: async () => ({ runs: [], next_cursor: null }),
             announce: unavailable,
             cancel: unavailable,
             detail: unavailable,
             changeDeadline: unavailable,
             close: unavailable,
             collect: unavailable,
+            setUnavailable: unavailable,
           }}
         />
       }

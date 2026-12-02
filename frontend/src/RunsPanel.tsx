@@ -1,6 +1,12 @@
 import { RequestPanel, type RequestActions } from './RequestPanel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, type OfficeRun, type RunDetail } from './api';
+import {
+  ApiError,
+  type OfficeRun,
+  type RunDetail,
+  type RunHistoryCursor,
+  type RunHistoryPage,
+} from './api';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
 import { TextField } from './design-system/TextField';
@@ -17,6 +23,7 @@ const pendingLabels = {
   close: 'Closing requests…',
   collect: 'Marking collected…',
   cancel: 'Cancelling…',
+  unavailable: 'Saving outcome…',
 };
 
 function isTerminal(run: OfficeRun) {
@@ -36,15 +43,38 @@ function describeLine(line: {
   return `${line.quantity} × ${line.name}${line.coffee_choice ? ` · ${line.coffee_choice}` : ''}`;
 }
 
+function outcomeSummary(
+  status: OfficeRun['status'],
+  quantity: number,
+  unavailable: number,
+) {
+  if (status === 'collected') {
+    return `${quantity - unavailable} collected · ${unavailable} unavailable`;
+  }
+  if (status === 'shopping') {
+    return `${quantity - unavailable} to collect · ${unavailable} unavailable`;
+  }
+  return unavailable
+    ? `${unavailable} unavailable of ${quantity} requested`
+    : `${quantity} requested before cancellation`;
+}
+
 export type RunActions = {
   requests?: (id: string) => RequestActions;
   load: () => Promise<OfficeRun | null>;
+  history: (cursor?: RunHistoryCursor) => Promise<RunHistoryPage>;
   announce: (minutes: number) => Promise<OfficeRun>;
   detail: (id: string) => Promise<RunDetail>;
   changeDeadline: (run: OfficeRun, minutes: number) => Promise<OfficeRun>;
   close: (run: OfficeRun) => Promise<OfficeRun>;
   collect: (run: OfficeRun) => Promise<OfficeRun>;
   cancel: (run: OfficeRun, reason?: string) => Promise<OfficeRun>;
+  setUnavailable: (
+    run: OfficeRun,
+    requestId: string,
+    lineId: string,
+    quantity: number,
+  ) => Promise<OfficeRun>;
 };
 
 export function RunsPanel({
@@ -70,7 +100,24 @@ export function RunsPanel({
   const [deadlineDraft, setDeadlineDraft] = useState<OfficeRun>();
   const [deadlineMinutes, setDeadlineMinutes] = useState('');
   const [reason, setReason] = useState('');
+  const [unavailableDrafts, setUnavailableDrafts] = useState<
+    Record<string, string>
+  >({});
   const [terminalRuns, setTerminalRuns] = useState<RunDetail[]>([]);
+  const [historyRuns, setHistoryRuns] = useState<OfficeRun[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyDetails, setHistoryDetails] = useState<
+    Record<string, RunDetail>
+  >({});
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string>();
+  const [loadingHistoryDetailId, setLoadingHistoryDetailId] =
+    useState<string>();
+  const [historyDetailErrorId, setHistoryDetailErrorId] = useState<string>();
+  const historyCursor = useRef<RunHistoryCursor | null>(null);
+  const historyRows = useRef<OfficeRun[]>([]);
   const activeId = useRef<string | undefined>(undefined);
   const endedId = useRef<string | undefined>(undefined);
   const refreshSequence = useRef(0);
@@ -79,12 +126,30 @@ export function RunsPanel({
     refreshSequence.current++;
   }, []);
 
+  const loadLatestHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      const page = await actions.history();
+      historyRows.current = page.runs;
+      setHistoryRuns(page.runs);
+      historyCursor.current = page.next_cursor;
+      setHistoryHasMore(!!page.next_cursor);
+      setHistoryError('');
+    } catch {
+      setHistoryError('Could not load run history. Try again.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [actions]);
+
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current;
     try {
       const latest = await actions.load();
       if (sequence !== refreshSequence.current) return;
-      if (activeId.current && activeId.current !== latest?.id) {
+      const endedActiveRun =
+        !!activeId.current && activeId.current !== latest?.id;
+      if (endedActiveRun) {
         endedId.current = activeId.current;
       }
       activeId.current = latest?.id;
@@ -102,9 +167,22 @@ export function RunsPanel({
               : [],
           ),
         );
+        const linkedDetail = details.find(
+          (detail) =>
+            detail.status === 'fulfilled' &&
+            detail.value.run.id === linkedRunId,
+        );
+        if (linkedDetail?.status === 'fulfilled') {
+          setHistoryDetails((current) => ({
+            ...current,
+            [linkedDetail.value.run.id]: linkedDetail.value,
+          }));
+          setExpandedHistoryId(linkedDetail.value.run.id);
+        }
         const failure = details.find((detail) => detail.status === 'rejected');
         if (failure) throw failure.reason;
       }
+      if (endedActiveRun) void loadLatestHistory();
       setRefreshError('');
     } catch (problem) {
       if (sequence !== refreshSequence.current) return;
@@ -114,7 +192,30 @@ export function RunsPanel({
           : 'Could not refresh office runs. Reconnecting…',
       );
     }
-  }, [actions, linkedRunId]);
+  }, [actions, linkedRunId, loadLatestHistory]);
+
+  const loadMoreHistory = useCallback(async () => {
+    if (!historyCursor.current || historyLoadingMore) return;
+    setHistoryLoadingMore(true);
+    try {
+      const page = await actions.history(historyCursor.current);
+      const previousRows = historyRows.current;
+      const existingIds = new Set(previousRows.map(({ id }) => id));
+      const combined = [
+        ...previousRows,
+        ...page.runs.filter(({ id }) => !existingIds.has(id)),
+      ];
+      historyRows.current = combined;
+      setHistoryRuns(combined);
+      historyCursor.current = page.next_cursor;
+      setHistoryHasMore(!!page.next_cursor);
+      setHistoryError('');
+    } catch {
+      setHistoryError('Could not load more run history. Try again.');
+    } finally {
+      setHistoryLoadingMore(false);
+    }
+  }, [actions, historyLoadingMore]);
 
   useEffect(() => {
     let refreshing = false;
@@ -127,7 +228,7 @@ export function RunsPanel({
         refreshing = false;
       }
     }
-    void sync();
+    void sync().then(() => loadLatestHistory());
     const poll = window.setInterval(() => {
       if (document.visibilityState === 'visible') void sync();
     }, 5000);
@@ -141,7 +242,7 @@ export function RunsPanel({
       window.removeEventListener('focus', sync);
       window.removeEventListener('online', sync);
     };
-  }, [invalidateRefresh, refresh]);
+  }, [invalidateRefresh, loadLatestHistory, refresh]);
 
   const requestRunId = run?.id;
   const requestActions = useMemo(
@@ -175,6 +276,7 @@ export function RunsPanel({
             ({ run }) => run.id === linkedRunId && run.id !== updated.id,
           ),
         ]);
+        await loadLatestHistory();
       } else {
         activeId.current = updated.id;
         setRun(updated);
@@ -211,6 +313,25 @@ export function RunsPanel({
       await refresh();
       saving.current = false;
       setPending(undefined);
+    }
+  }
+
+  async function toggleHistoryDetails(id: string) {
+    if (expandedHistoryId === id) {
+      setExpandedHistoryId(undefined);
+      return;
+    }
+    setExpandedHistoryId(id);
+    setHistoryDetailErrorId(undefined);
+    if (historyDetails[id]) return;
+    setLoadingHistoryDetailId(id);
+    try {
+      const detail = await actions.detail(id);
+      setHistoryDetails((current) => ({ ...current, [id]: detail }));
+    } catch {
+      setHistoryDetailErrorId(id);
+    } finally {
+      setLoadingHistoryDetailId(undefined);
     }
   }
 
@@ -396,6 +517,10 @@ export function RunsPanel({
                             <details>
                               <summary>
                                 {describeLine(line)}
+                                <span className="run-line-note">
+                                  {line.unavailable_quantity} unavailable ·{' '}
+                                  {line.collect_quantity} to collect
+                                </span>
                                 {line.note && (
                                   <span className="run-line-note">
                                     {line.note}
@@ -407,6 +532,11 @@ export function RunsPanel({
                                   <li key={contribution.request_id}>
                                     {contribution.quantity} ×{' '}
                                     {contribution.name}
+                                    <span className="run-line-note">
+                                      {contribution.unavailable_quantity}{' '}
+                                      unavailable ·{' '}
+                                      {contribution.collect_quantity} to collect
+                                    </span>
                                     {Object.entries(
                                       contribution.submitted_names,
                                     )
@@ -419,6 +549,83 @@ export function RunsPanel({
                                           Submitted as {quantity} × {name}
                                         </span>
                                       ))}
+                                    <ul className="run-lines">
+                                      {contribution.lines.map((requestLine) => {
+                                        const quantity =
+                                          unavailableDrafts[requestLine.id] ??
+                                          String(
+                                            requestLine.unavailable_quantity,
+                                          );
+                                        const validUnavailable =
+                                          quantity !== '' &&
+                                          Number.isInteger(Number(quantity)) &&
+                                          Number(quantity) >= 0 &&
+                                          Number(quantity) <=
+                                            requestLine.quantity;
+                                        return (
+                                          <li key={requestLine.id}>
+                                            <span>
+                                              {requestLine.quantity} ×{' '}
+                                              {requestLine.name}
+                                            </span>
+                                            <TextField
+                                              label={`Unavailable quantity for ${requestLine.name} requested by ${contribution.name}`}
+                                              type="number"
+                                              min={0}
+                                              max={requestLine.quantity}
+                                              step={1}
+                                              value={quantity}
+                                              disabled={!!pending}
+                                              onChange={(event) =>
+                                                setUnavailableDrafts(
+                                                  (drafts) => ({
+                                                    ...drafts,
+                                                    [requestLine.id]:
+                                                      event.target.value,
+                                                  }),
+                                                )
+                                              }
+                                              error={
+                                                validUnavailable
+                                                  ? undefined
+                                                  : `Enter a whole number from 0 to ${requestLine.quantity}.`
+                                              }
+                                            />
+                                            <Button
+                                              variant="secondary"
+                                              aria-label={`Save unavailable quantity for ${requestLine.name} requested by ${contribution.name}`}
+                                              disabled={
+                                                !!pending || !validUnavailable
+                                              }
+                                              onClick={() => {
+                                                setUnavailableDrafts(
+                                                  (drafts) => {
+                                                    const next = { ...drafts };
+                                                    delete next[requestLine.id];
+                                                    return next;
+                                                  },
+                                                );
+                                                void mutate(
+                                                  'unavailable',
+                                                  () =>
+                                                    actions.setUnavailable(
+                                                      run,
+                                                      contribution.request_id,
+                                                      requestLine.id,
+                                                      Number(quantity),
+                                                    ),
+                                                  'Unavailable quantity saved.',
+                                                );
+                                              }}
+                                            >
+                                              {pending === 'unavailable'
+                                                ? pendingLabels.unavailable
+                                                : 'Save unavailable quantity'}
+                                            </Button>
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
                                   </li>
                                 ))}
                               </ul>
@@ -584,55 +791,205 @@ export function RunsPanel({
           <p>Checking for the office’s active run…</p>
         </Postcard>
       )}
-      {terminalRuns.map((terminal) => (
-        <Postcard
-          key={terminal.run.id}
-          className="terminal-run stack"
-          aria-labelledby={`terminal-run-${terminal.run.id}`}
-        >
-          <div className="run-status">
-            {terminal.run.status === 'collected' ? 'Collected' : 'Cancelled'}
-          </div>
-          <h3 id={`terminal-run-${terminal.run.id}`}>{terminal.run.title}</h3>
-          <p>Runner: {terminal.run.runner_name}</p>
-          {terminal.run.ended_at && (
-            <p className="run-date">
-              {new Intl.DateTimeFormat('en-GB', {
-                timeZone: belgrade,
-                dateStyle: 'full',
-                timeStyle: 'short',
-              }).format(new Date(terminal.run.ended_at))}
-            </p>
-          )}
-          {terminal.run.cancelled_reason && (
-            <p>{terminal.run.cancelled_reason}</p>
-          )}
-          {terminal.requests?.length === 0 && (
-            <p>No requests were submitted.</p>
-          )}
-          {terminal.requests?.map((request) => (
-            <details key={request.id} className="run-shop">
-              <summary>{request.name}’s request</summary>
-              <ul className="run-lines">
-                {request.lines.map((line) => (
-                  <li key={line.id}>
-                    {describeLine(line)} ·{' '}
-                    {shops.find((shop) => shop.id === line.shop)?.name}
-                    {' · '}
-                    {line.unit_price} RSD each
-                    {line.note && (
-                      <span className="run-line-note">{line.note}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ))}
-          <a href={`?run=${encodeURIComponent(terminal.run.id)}`}>
-            Link to this run
-          </a>
-        </Postcard>
-      ))}
+      <section
+        className="stack run-history"
+        aria-labelledby="run-history-title"
+      >
+        <h2 id="run-history-title">Run history</h2>
+        {historyError && (
+          <p role="alert" className="alert">
+            {historyError}
+          </p>
+        )}
+        {historyLoading && historyRuns.length === 0 && (
+          <p role="status">Loading run history…</p>
+        )}
+        {!historyLoading && historyRuns.length === 0 && !historyError && (
+          <p>No completed or cancelled runs yet.</p>
+        )}
+        {historyRuns.map((historyRun) => {
+          const detail = historyDetails[historyRun.id];
+          const expanded = expandedHistoryId === historyRun.id;
+          return (
+            <Postcard
+              key={historyRun.id}
+              className="terminal-run stack"
+              aria-labelledby={`history-run-${historyRun.id}`}
+            >
+              <div className="run-status">
+                {historyRun.status === 'collected' ? 'Collected' : 'Cancelled'}
+              </div>
+              <h3 id={`history-run-${historyRun.id}`}>{historyRun.title}</h3>
+              <p>Runner: {historyRun.runner_name}</p>
+              {historyRun.ended_at && (
+                <p className="run-date">
+                  {new Intl.DateTimeFormat('en-GB', {
+                    timeZone: belgrade,
+                    dateStyle: 'full',
+                    timeStyle: 'short',
+                  }).format(new Date(historyRun.ended_at))}
+                </p>
+              )}
+              {historyRun.cancelled_reason && (
+                <p>{historyRun.cancelled_reason}</p>
+              )}
+              <Button
+                variant="secondary"
+                aria-expanded={expanded}
+                disabled={loadingHistoryDetailId === historyRun.id}
+                onClick={() => void toggleHistoryDetails(historyRun.id)}
+              >
+                {loadingHistoryDetailId === historyRun.id
+                  ? 'Loading run details…'
+                  : expanded
+                    ? 'Hide details'
+                    : 'Show details'}
+              </Button>
+              <a href={`?run=${encodeURIComponent(historyRun.id)}`}>
+                Link to this run
+              </a>
+              {historyDetailErrorId === historyRun.id && (
+                <p role="alert" className="alert">
+                  Could not load this run’s details. Try again.
+                </p>
+              )}
+              {expanded && detail && (
+                <div className="stack">
+                  {detail.shopping && detail.shopping.length > 0 && (
+                    <section
+                      className="run-shop stack"
+                      aria-label="Run outcome"
+                    >
+                      <h4>Shopping outcome</h4>
+                      <ul className="run-lines">
+                        {detail.shopping.map((line, index) => (
+                          <li key={`${line.item_id}-${index}`}>
+                            {line.quantity} × {line.name} ·{' '}
+                            {shops.find((shop) => shop.id === line.shop)?.name}
+                            <span className="run-line-note">
+                              {outcomeSummary(
+                                historyRun.status,
+                                line.quantity,
+                                line.unavailable_quantity,
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                  {detail.requests?.length === 0 && (
+                    <p>No requests were submitted.</p>
+                  )}
+                  {detail.requests?.map((savedRequest) => (
+                    <details key={savedRequest.id} className="run-shop">
+                      <summary>{savedRequest.name}’s request</summary>
+                      <ul className="run-lines">
+                        {savedRequest.lines.map((line) => (
+                          <li key={line.id}>
+                            {describeLine(line)} ·{' '}
+                            {shops.find((shop) => shop.id === line.shop)?.name}
+                            {' · '}
+                            {line.unit_price} RSD each
+                            {historyRun.status === 'collected' ||
+                            line.unavailable_quantity > 0 ? (
+                              <span className="run-line-note">
+                                {outcomeSummary(
+                                  historyRun.status,
+                                  line.quantity,
+                                  line.unavailable_quantity,
+                                )}
+                              </span>
+                            ) : null}
+                            {line.note && (
+                              <span className="run-line-note">{line.note}</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ))}
+                </div>
+              )}
+            </Postcard>
+          );
+        })}
+        {historyHasMore && (
+          <Button
+            variant="secondary"
+            disabled={historyLoadingMore}
+            onClick={() => void loadMoreHistory()}
+          >
+            {historyLoadingMore ? 'Loading more…' : 'Load more'}
+          </Button>
+        )}
+      </section>
+      {terminalRuns.map(
+        (terminal) =>
+          !historyRuns.some(({ id }) => id === terminal.run.id) && (
+            <Postcard
+              key={terminal.run.id}
+              className="terminal-run stack"
+              aria-labelledby={`terminal-run-${terminal.run.id}`}
+            >
+              <div className="run-status">
+                {terminal.run.status === 'collected'
+                  ? 'Collected'
+                  : 'Cancelled'}
+              </div>
+              <h3 id={`terminal-run-${terminal.run.id}`}>
+                {terminal.run.title}
+              </h3>
+              <p>Runner: {terminal.run.runner_name}</p>
+              {terminal.run.ended_at && (
+                <p className="run-date">
+                  {new Intl.DateTimeFormat('en-GB', {
+                    timeZone: belgrade,
+                    dateStyle: 'full',
+                    timeStyle: 'short',
+                  }).format(new Date(terminal.run.ended_at))}
+                </p>
+              )}
+              {terminal.run.cancelled_reason && (
+                <p>{terminal.run.cancelled_reason}</p>
+              )}
+              {terminal.requests?.length === 0 && (
+                <p>No requests were submitted.</p>
+              )}
+              {terminal.requests?.map((request) => (
+                <details key={request.id} className="run-shop">
+                  <summary>{request.name}’s request</summary>
+                  <ul className="run-lines">
+                    {request.lines.map((line) => (
+                      <li key={line.id}>
+                        {describeLine(line)} ·{' '}
+                        {shops.find((shop) => shop.id === line.shop)?.name}
+                        {' · '}
+                        {line.unit_price} RSD each
+                        {terminal.run.status === 'collected' ||
+                        line.unavailable_quantity > 0 ? (
+                          <span className="run-line-note">
+                            {outcomeSummary(
+                              terminal.run.status,
+                              line.quantity,
+                              line.unavailable_quantity,
+                            )}
+                          </span>
+                        ) : null}
+                        {line.note && (
+                          <span className="run-line-note">{line.note}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ))}
+              <a href={`?run=${encodeURIComponent(terminal.run.id)}`}>
+                Link to this run
+              </a>
+            </Postcard>
+          ),
+      )}
     </section>
   );
 }

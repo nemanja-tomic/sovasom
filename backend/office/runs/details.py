@@ -27,15 +27,38 @@ def shopping_list(rows):
                 "coffee_choice": line.coffee_choice,
                 "note": line.note,
                 "quantity": 0,
+                "unavailable_quantity": 0,
+                "collect_quantity": 0,
                 "contributions": {},
             },
         )
         group["quantity"] += line.quantity
+        group["unavailable_quantity"] += line.unavailable_quantity
+        group["collect_quantity"] += line.quantity - line.unavailable_quantity
         contribution = group["contributions"].setdefault(
             request.id,
-            {"request_id": request.id, "name": name, "quantity": 0, "submitted_names": {}},
+            {
+                "request_id": request.id,
+                "name": name,
+                "quantity": 0,
+                "unavailable_quantity": 0,
+                "collect_quantity": 0,
+                "lines": [],
+                "submitted_names": {},
+            },
         )
         contribution["quantity"] += line.quantity
+        contribution["unavailable_quantity"] += line.unavailable_quantity
+        contribution["collect_quantity"] += line.quantity - line.unavailable_quantity
+        contribution["lines"].append(
+            {
+                "id": line.id,
+                "name": line.name,
+                "quantity": line.quantity,
+                "unavailable_quantity": line.unavailable_quantity,
+                "collect_quantity": line.quantity - line.unavailable_quantity,
+            }
+        )
         names = contribution["submitted_names"]
         names[line.name] = names.get(line.name, 0) + line.quantity
     return [
@@ -56,6 +79,7 @@ def retained_requests(rows):
                 "coffee_choice": line.coffee_choice,
                 "note": line.note,
                 "quantity": line.quantity,
+                "unavailable_quantity": line.unavailable_quantity,
                 "unit_price": format(line.unit_price, ".2f"),
             }
         )

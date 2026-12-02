@@ -21,6 +21,7 @@ class RequestLine(Base):
     __tablename__ = "request_lines"
     __table_args__ = (
         CheckConstraint("quantity > 0"),
+        CheckConstraint("unavailable_quantity >= 0 AND unavailable_quantity <= quantity"),
         CheckConstraint("unit_price >= 0"),
         CheckConstraint("coffee_choice IS NULL OR coffee_choice IN ('blend', 'specialty')"),
     )
@@ -33,4 +34,5 @@ class RequestLine(Base):
     coffee_choice: Mapped[str | None] = mapped_column(String(10))
     unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     quantity: Mapped[int] = mapped_column(Integer)
+    unavailable_quantity: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     note: Mapped[str] = mapped_column(String(500), default="")

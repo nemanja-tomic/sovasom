@@ -50,16 +50,18 @@ export const Home: StoryObj<typeof App> = {
                     active_run: null,
                     history: [],
                   }
-                : {
-                    account: {
-                      id: 'synthetic-app',
-                      email: 'colleague@example.com',
-                      display_name: 'Test colleague',
-                      is_administrator: true,
-                      is_menu_maintainer: true,
+                : String(input).endsWith('/runs/history')
+                  ? { runs: [], next_cursor: null }
+                  : {
+                      account: {
+                        id: 'synthetic-app',
+                        email: 'colleague@example.com',
+                        display_name: 'Test colleague',
+                        is_administrator: true,
+                        is_menu_maintainer: true,
+                      },
+                      csrf_token: 'synthetic-csrf',
                     },
-                    csrf_token: 'synthetic-csrf',
-                  },
       ),
     ),
 };

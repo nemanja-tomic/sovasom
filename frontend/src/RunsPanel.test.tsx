@@ -24,6 +24,7 @@ function renderPanel(
 ) {
   const defaults: RunActions = {
     ...actions,
+    history: async () => ({ runs: [], next_cursor: null }),
     detail: async () => ({
       run: { ...run, status: 'cancelled' },
       shopping: null,
@@ -32,6 +33,7 @@ function renderPanel(
     changeDeadline: async () => run,
     close: async () => run,
     collect: async () => run,
+    setUnavailable: async () => run,
   };
   return render(
     <RunsPanel
@@ -178,6 +180,7 @@ test('shows the newly cancelled run alongside a linked collected run', async () 
   const user = userEvent.setup();
   const actions: RunActions = {
     load: async () => active,
+    history: async () => ({ runs: [], next_cursor: null }),
     detail: async (id) => ({
       run: id === run.id ? cancelled : linkedRun,
       requests: [],
@@ -187,6 +190,7 @@ test('shows the newly cancelled run alongside a linked collected run', async () 
     changeDeadline: async () => run,
     close: async () => run,
     collect: async () => run,
+    setUnavailable: async () => run,
     cancel: async () => {
       active = null;
       return cancelled;
@@ -211,5 +215,186 @@ test('shows the newly cancelled run alongside a linked collected run', async () 
     expect(
       screen.getByRole('heading', { name: linkedRun.title }),
     ).toBeVisible();
+  });
+});
+
+test('the runner records a partial unavailable quantity against one request line', async () => {
+  const shopping: OfficeRun = {
+    ...run,
+    status: 'shopping',
+    revision: 2,
+    shopping: [
+      {
+        shop: 'coffee',
+        item_id: 'espresso',
+        name: 'Espresso',
+        coffee_choice: 'blend',
+        note: '',
+        quantity: 2,
+        unavailable_quantity: 0,
+        collect_quantity: 2,
+        contributions: [
+          {
+            request_id: 'request-1',
+            name: 'Sample colleague',
+            quantity: 2,
+            unavailable_quantity: 0,
+            collect_quantity: 2,
+            lines: [
+              {
+                id: 'line-1',
+                name: 'Espresso',
+                quantity: 2,
+                unavailable_quantity: 0,
+                collect_quantity: 2,
+              },
+            ],
+            submitted_names: { Espresso: 2 },
+          },
+        ],
+      },
+    ],
+  };
+  let current = shopping;
+  const setUnavailable = vi.fn(
+    async (
+      _run: OfficeRun,
+      _requestId: string,
+      _lineId: string,
+      quantity: number,
+    ) => {
+      current = {
+        ...shopping,
+        revision: 3,
+        shopping: shopping.shopping?.map((group) => ({
+          ...group,
+          unavailable_quantity: quantity,
+          collect_quantity: group.quantity - quantity,
+          contributions: group.contributions.map((contribution) => ({
+            ...contribution,
+            unavailable_quantity: quantity,
+            collect_quantity: contribution.quantity - quantity,
+            lines: contribution.lines.map((line) => ({
+              ...line,
+              unavailable_quantity: quantity,
+              collect_quantity: line.quantity - quantity,
+            })),
+          })),
+        })),
+      };
+      return current;
+    },
+  );
+  const user = userEvent.setup();
+  renderPanel({
+    load: async () => current,
+    announce: async () => run,
+    cancel: async () => run,
+    setUnavailable,
+  });
+  const input = await screen.findByLabelText(
+    'Unavailable quantity for Espresso requested by Sample colleague',
+  );
+  await user.clear(input);
+  await user.type(input, '1');
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Save unavailable quantity for Espresso requested by Sample colleague',
+    }),
+  );
+  await waitFor(() =>
+    expect(setUnavailable).toHaveBeenCalledWith(
+      shopping,
+      'request-1',
+      'line-1',
+      1,
+    ),
+  );
+  expect(
+    await screen.findAllByText('1 unavailable · 1 to collect'),
+  ).toHaveLength(2);
+});
+
+test('loads more run summaries and opens retained outcome details', async () => {
+  const latest = {
+    ...run,
+    status: 'collected' as const,
+    ended_at: '2026-11-23T10:00:00Z',
+  };
+  const older = {
+    ...latest,
+    id: 'older-run',
+    title: 'An older collected run',
+    ended_at: '2026-11-22T10:00:00Z',
+  };
+  const history = vi
+    .fn()
+    .mockResolvedValueOnce({
+      runs: [latest],
+      next_cursor: { before_ended_at: latest.ended_at!, before_id: latest.id },
+    })
+    .mockResolvedValueOnce({ runs: [older], next_cursor: null });
+  const actions: RunActions = {
+    load: async () => null,
+    history,
+    detail: async (id) => ({
+      run: id === latest.id ? latest : older,
+      shopping: [
+        {
+          shop: 'coffee',
+          item_id: 'espresso',
+          name: 'Espresso',
+          coffee_choice: 'blend',
+          note: '',
+          quantity: 2,
+          unavailable_quantity: 1,
+          collect_quantity: 1,
+          contributions: [],
+        },
+      ],
+      requests: [
+        {
+          id: 'request-1',
+          name: 'Sample colleague',
+          lines: [
+            {
+              id: 'line-1',
+              shop: 'coffee',
+              name: 'Espresso',
+              coffee_choice: 'blend',
+              note: '',
+              quantity: 2,
+              unavailable_quantity: 1,
+              unit_price: '120.00',
+            },
+          ],
+        },
+      ],
+    }),
+    announce: async () => run,
+    changeDeadline: async () => run,
+    close: async () => run,
+    collect: async () => latest,
+    cancel: async () => run,
+    setUnavailable: async () => run,
+  };
+  const user = userEvent.setup();
+  render(
+    <RunsPanel accountId="account-1" administrator={false} actions={actions} />,
+  );
+  await screen.findByRole('heading', { name: latest.title });
+  await user.click(screen.getByRole('button', { name: 'Load more' }));
+  await screen.findByRole('heading', { name: older.title });
+  await user.click(screen.getAllByRole('button', { name: 'Show details' })[0]);
+  expect(
+    await screen.findByRole('region', { name: 'Run outcome' }),
+  ).toHaveTextContent('1 collected · 1 unavailable');
+  await user.click(screen.getByText('Sample colleague’s request'));
+  expect(
+    await screen.findAllByText('1 collected · 1 unavailable'),
+  ).toHaveLength(2);
+  expect(history).toHaveBeenLastCalledWith({
+    before_ended_at: latest.ended_at,
+    before_id: latest.id,
   });
 });

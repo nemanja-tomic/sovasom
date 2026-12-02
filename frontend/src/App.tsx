@@ -26,6 +26,7 @@ export function App() {
   const runActions = useMemo<RunActions>(
     () => ({
       load: api.activeRun,
+      history: api.runHistory,
       detail: api.runDetail,
       requests: (id: string) => ({
         menus: api.menus,
@@ -40,6 +41,14 @@ export function App() {
       close: (run) => api.closeRun(csrfToken!, run),
       collect: (run) => api.collectRun(csrfToken!, run),
       cancel: (run, reason) => api.cancelRun(csrfToken!, run, reason),
+      setUnavailable: (run, requestId, lineId, quantity) =>
+        api.setUnavailableQuantity(
+          csrfToken!,
+          run,
+          requestId,
+          lineId,
+          quantity,
+        ),
     }),
     [csrfToken],
   );

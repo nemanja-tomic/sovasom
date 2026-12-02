@@ -68,6 +68,8 @@ it('preserves a self-reset handoff when focus refresh denies the revoked session
         });
       if (input.endsWith('/menus')) return Response.json([]);
       if (input.endsWith('/runs/active')) return Response.json(null);
+      if (input.endsWith('/runs/history'))
+        return Response.json({ runs: [], next_cursor: null });
       if (input.endsWith('/colleagues')) return Response.json([account]);
       if (input.endsWith('/home'))
         return Response.json({ active_run: null, history: [] });

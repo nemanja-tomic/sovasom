@@ -1,17 +1,18 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from office.accounts.models import Account, Grant
 from office.accounts.routes import database, locked_office_member, office_member
 from office.notifications.delivery import enqueue_new_run
+from office.requests.models import RequestLine, SubmittedRequest
 from office.runs.details import request_rows, retained_requests, shopping_list
 from office.runs.lifecycle import close_due_runs, close_requests
 from office.runs.models import Run, RunCloseJob
@@ -28,6 +29,10 @@ class Announcement(BaseModel):
 class RunRevision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=1, strict=True)
+
+
+class UnavailableOutcome(RunRevision):
+    quantity: int = Field(ge=0, le=2147483647, strict=True)
 
 
 class DeadlineChange(Announcement, RunRevision):
@@ -247,6 +252,40 @@ def collect_run(
     return serialize_run(run, db)
 
 
+@router.put("/{run_id}/requests/{request_id}/lines/{line_id}/unavailable")
+def record_unavailable_quantity(
+    run_id: UUID,
+    request_id: UUID,
+    line_id: UUID,
+    values: UnavailableOutcome,
+    request: Request,
+    actor: Annotated[Account, Depends(locked_office_member)],
+    db: Annotated[Session, Depends(database)],
+):
+    run, _ = require_run(db, request, actor, run_id, values.revision, required_status="shopping")
+    line = db.scalar(
+        select(RequestLine)
+        .join(SubmittedRequest, SubmittedRequest.id == RequestLine.request_id)
+        .where(
+            RequestLine.id == line_id,
+            SubmittedRequest.id == request_id,
+            SubmittedRequest.run_id == run.id,
+        )
+    )
+    if not line:
+        db.commit()
+        raise HTTPException(404, "This request line could not be found.")
+    if values.quantity > line.quantity:
+        db.commit()
+        raise HTTPException(422, "Unavailable quantity cannot exceed the requested quantity.")
+    line.unavailable_quantity = values.quantity
+    run.revision += 1
+    db.commit()
+    result = serialize_run(run, db)
+    result["shopping"] = runner_shopping_list(db, run, actor)
+    return result
+
+
 @router.post("/{run_id}/cancel")
 def cancel_run(
     run_id: UUID,
@@ -271,14 +310,29 @@ def cancel_run(
 def history(
     actor: Annotated[Account, Depends(office_member)],
     db: Annotated[Session, Depends(database)],
+    before_ended_at: Annotated[datetime | None, Query()] = None,
+    before_id: Annotated[UUID | None, Query()] = None,
 ):
-    runs = db.scalars(
-        select(Run)
-        .where(Run.status.in_(["collected", "cancelled"]))
-        .order_by(Run.ended_at.desc())
-        .limit(10)
+    if (before_ended_at is None) != (before_id is None):
+        raise HTTPException(422, "Both history cursor fields are required.")
+    query = select(Run).where(
+        Run.status.in_(["collected", "cancelled"]), Run.ended_at.is_not(None)
     )
-    return [serialize_run(run, db) for run in runs]
+    if before_ended_at is not None and before_id is not None:
+        query = query.where(
+            or_(
+                Run.ended_at < before_ended_at,
+                and_(Run.ended_at == before_ended_at, Run.id < before_id),
+            )
+        )
+    rows = list(db.scalars(query.order_by(Run.ended_at.desc(), Run.id.desc()).limit(11)))
+    has_more = len(rows) > 10
+    page = rows[:10]
+    next_cursor = None
+    if has_more:
+        last = page[-1]
+        next_cursor = {"before_ended_at": last.ended_at.isoformat(), "before_id": str(last.id)}
+    return {"runs": [serialize_run(run, db) for run in page], "next_cursor": next_cursor}
 
 
 @router.get("/{run_id}")
@@ -295,7 +349,11 @@ def run_detail(
         raise HTTPException(404, "This run could not be found.")
     detail = {
         "run": serialize_run(run, db),
-        "shopping": runner_shopping_list(db, run, actor),
+        "shopping": (
+            shopping_list(request_rows(db, run.id))
+            if run.status in {"collected", "cancelled"}
+            else runner_shopping_list(db, run, actor)
+        ),
         "requests": retained_requests(request_rows(db, run.id))
         if run.status in {"collected", "cancelled"}
         else None,

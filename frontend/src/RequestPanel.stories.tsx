@@ -53,6 +53,7 @@ const saved: RequestSummary = {
       coffee_choice: 'specialty',
       quantity: 1,
       unit_price: '250.00',
+      unavailable_quantity: 0,
       note: 'No sugar',
     },
     {
@@ -64,6 +65,7 @@ const saved: RequestSummary = {
       coffee_choice: 'blend',
       quantity: 1,
       unit_price: '190.00',
+      unavailable_quantity: 0,
       note: '',
     },
   ],
@@ -154,6 +156,7 @@ const preserved: RequestSummary = {
       name: 'Original flat white',
       unit_price: '275.00',
       quantity: 2,
+      unavailable_quantity: 1,
       unavailable: true,
     },
     saved.lines[1],

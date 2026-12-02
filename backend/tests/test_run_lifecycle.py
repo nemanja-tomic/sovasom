@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
+from uuid import UUID
 
 import pytest
 from conftest import sign_in
 from fastapi.testclient import TestClient
+from office.accounts.models import Membership
 from test_requests import prepare
 
 
@@ -204,6 +206,170 @@ def test_runner_shopping_groups_and_terminal_details_preserve_requests(office, c
         ).status_code
         == 409
     )
+
+
+def test_runner_records_bounded_unavailable_quantities_and_history_preserves_outcomes(
+    office, colleague
+):
+    client, _, headers, item, request_path = prepare(office)
+    run_path = request_path.removesuffix("/request")
+    original = {"item_id": item["id"], "quantity": 3, "coffee_choice": "blend"}
+    runner_request = client.post(
+        request_path, headers=headers, json={"lines": [original]}
+    ).json()
+    member_request = colleague.post(
+        request_path, headers=headers_for(colleague), json={"lines": [original]}
+    ).json()
+    assert (
+        client.post(
+            f"/api/office/menus/coffee/items/{item['id']}",
+            headers=headers,
+            json={
+                "name": "Renamed espresso",
+                "kind": "coffee",
+                "blend_price": "125.00",
+                "specialty_price": "185.00",
+            },
+        ).status_code
+        == 200
+    )
+    runner_line = runner_request["lines"][0]
+    member_line = member_request["lines"][0]
+    active = client.get("/api/office/runs/active").json()
+    outcome_path = (
+        f"{run_path}/requests/{member_request['id']}/lines/{member_line['id']}/unavailable"
+    )
+
+    assert (
+        client.put(
+            f"{run_path}/requests/{runner_request['id']}/lines/{runner_line['id']}/unavailable",
+            headers=headers,
+            json={"revision": active["revision"], "quantity": 1},
+        ).status_code
+        == 409
+    )
+    shopping = client.post(
+        f"{run_path}/close", headers=headers, json={"revision": active["revision"]}
+    ).json()
+    assert shopping["status"] == "shopping"
+
+    assert (
+        colleague.put(
+            outcome_path,
+            headers=headers_for(colleague),
+            json={"revision": shopping["revision"], "quantity": 1},
+        ).status_code
+        == 403
+    )
+    for quantity in (-1, 4):
+        invalid = client.put(
+            outcome_path,
+            headers=headers,
+            json={"revision": shopping["revision"], "quantity": quantity},
+        )
+        assert invalid.status_code == 422
+    assert client.get("/api/office/runs/active").json()["revision"] == shopping["revision"]
+
+    member_unavailable = client.put(
+        outcome_path,
+        headers=headers,
+        json={"revision": shopping["revision"], "quantity": 3},
+    )
+    assert member_unavailable.status_code == 200
+    runner_unavailable = client.put(
+        f"{run_path}/requests/{runner_request['id']}/lines/{runner_line['id']}/unavailable",
+        headers=headers,
+        json={"revision": member_unavailable.json()["revision"], "quantity": 2},
+    )
+    assert runner_unavailable.status_code == 200
+    group = runner_unavailable.json()["shopping"][0]
+    assert (group["quantity"], group["unavailable_quantity"], group["collect_quantity"]) == (
+        6,
+        5,
+        1,
+    )
+    assert sorted(
+        (row["quantity"], row["unavailable_quantity"], row["collect_quantity"])
+        for row in group["contributions"]
+    ) == [(3, 2, 1), (3, 3, 0)]
+
+    member_summary = colleague.get(request_path).json()
+    assert (
+        member_summary["lines"][0]["quantity"],
+        member_summary["lines"][0]["unavailable_quantity"],
+        member_summary["lines"][0]["name"],
+        member_summary["lines"][0]["unit_price"],
+    ) == (3, 3, "Espresso", "120.00")
+    assert (
+        client.get("/api/office/runs/active").json()["shopping"][0]["unavailable_quantity"]
+        == 5
+    )
+
+    collected = client.post(
+        f"{run_path}/collect",
+        headers=headers,
+        json={"revision": runner_unavailable.json()["revision"]},
+    )
+    assert collected.status_code == 200
+    history = colleague.get("/api/office/runs/history")
+    assert history.status_code == 200
+    assert history.json()["runs"][0]["id"] == collected.json()["id"]
+    detail = colleague.get(run_path).json()
+    assert detail["shopping"][0]["collect_quantity"] == 1
+    assert detail["shopping"][0]["unavailable_quantity"] == 5
+    assert sorted(
+        (line["quantity"], line["unavailable_quantity"])
+        for request in detail["requests"]
+        for line in request["lines"]
+    ) == [(3, 2), (3, 3)]
+    assert {
+        (line["name"], line["unit_price"])
+        for request in detail["requests"]
+        for line in request["lines"]
+    } == {("Espresso", "120.00")}
+
+
+def test_run_history_loads_ten_summaries_then_retained_cancelled_runs(office):
+    client, _, sessions = office
+    assert sign_in(client).status_code == 200
+    created = []
+    for index in range(12):
+        run = client.post(
+            "/api/office/runs", headers=headers_for(client), json={"duration_minutes": 15}
+        ).json()
+        ended = client.post(
+            f"/api/office/runs/{run['id']}/cancel",
+            headers=headers_for(client),
+            json={"revision": run["revision"], "reason": f"Synthetic reason {index}"},
+        )
+        assert ended.status_code == 200
+        created.append(ended.json())
+
+    first = client.get("/api/office/runs/history").json()
+    assert len(first["runs"]) == 10
+    assert first["next_cursor"] is not None
+    older = client.get("/api/office/runs/history", params=first["next_cursor"]).json()
+    assert len(older["runs"]) == 2
+    assert older["next_cursor"] is None
+    assert not ({run["id"] for run in first["runs"]} & {run["id"] for run in older["runs"]})
+    assert {run["id"] for run in first["runs"] + older["runs"]} == {
+        run["id"] for run in created
+    }
+    detail = client.get(f"/api/office/runs/{created[0]['id']}").json()
+    assert detail["run"]["cancelled_reason"] == "Synthetic reason 0"
+    assert detail["requests"] == []
+
+    anonymous = TestClient(client.app, base_url="https://testserver")
+    try:
+        assert anonymous.get("/api/office/runs/history").status_code == 401
+    finally:
+        anonymous.close()
+
+    account_id = client.get("/api/auth/session").json()["account"]["id"]
+    with sessions.begin() as db:
+        db.get(Membership, UUID(account_id)).active = False
+    assert client.get("/api/office/runs/history").status_code == 403
+    assert client.get(f"/api/office/runs/{created[0]['id']}").status_code == 403
 
 
 def race(first, second):

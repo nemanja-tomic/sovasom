@@ -140,7 +140,10 @@ def test_cancel_requires_runner_and_confirmation_action_keeps_record(office):
     assert cancelled.json()["status"] == "cancelled"
     assert cancelled.json()["cancelled_reason"] == "Plans changed"
     assert client.get("/api/office/runs/active").json() is None
-    assert client.get("/api/office/runs/history").json()[0]["id"] == created.json()["id"]
+    assert (
+        client.get("/api/office/runs/history").json()["runs"][0]["id"]
+        == created.json()["id"]
+    )
     with sessions() as db:
         assert db.get(Run, created.json()["id"]).ended_at == now[0]
 

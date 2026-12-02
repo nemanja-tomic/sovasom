@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { ApiError } from './api';
 import { RunsPanel, type RunActions } from './RunsPanel';
-import type { OfficeRun } from './api';
+import type { OfficeRun, RunDetail } from './api';
 
 const run: OfficeRun = {
   id: 'synthetic-run',
@@ -28,18 +28,42 @@ const shopping: OfficeRun = {
       name: 'Espresso',
       coffee_choice: 'blend',
       quantity: 3,
+      unavailable_quantity: 0,
+      collect_quantity: 3,
       note: 'Extra hot',
       contributions: [
         {
           request_id: 'request-1',
           name: 'Sample colleague',
           quantity: 2,
+          unavailable_quantity: 0,
+          collect_quantity: 2,
+          lines: [
+            {
+              id: 'sample-line-1',
+              name: 'Espresso',
+              quantity: 2,
+              unavailable_quantity: 0,
+              collect_quantity: 2,
+            },
+          ],
           submitted_names: { Espresso: 2 },
         },
         {
           request_id: 'request-2',
           name: 'Another colleague',
           quantity: 1,
+          unavailable_quantity: 0,
+          collect_quantity: 1,
+          lines: [
+            {
+              id: 'sample-line-2',
+              name: 'House espresso',
+              quantity: 1,
+              unavailable_quantity: 0,
+              collect_quantity: 1,
+            },
+          ],
           submitted_names: { 'House espresso': 1 },
         },
       ],
@@ -50,12 +74,25 @@ const shopping: OfficeRun = {
       name: 'Croissant',
       coffee_choice: null,
       quantity: 2,
+      unavailable_quantity: 0,
+      collect_quantity: 2,
       note: '',
       contributions: [
         {
           request_id: 'request-1',
           name: 'Sample colleague',
           quantity: 2,
+          unavailable_quantity: 0,
+          collect_quantity: 2,
+          lines: [
+            {
+              id: 'croissant-line-1',
+              name: 'Croissant',
+              quantity: 2,
+              unavailable_quantity: 0,
+              collect_quantity: 2,
+            },
+          ],
           submitted_names: { Croissant: 2 },
         },
       ],
@@ -76,11 +113,13 @@ const cancelled: OfficeRun = {
 
 const actions: RunActions = {
   load: async () => null,
+  history: async () => ({ runs: [], next_cursor: null }),
   announce: async () => run,
   close: async () => shopping,
   collect: async () => collected,
   changeDeadline: async () => run,
   cancel: async () => cancelled,
+  setUnavailable: async (current) => current,
   detail: async (id) => {
     const terminal = id === 'cancelled-run' ? cancelled : collected;
     return {
@@ -98,6 +137,7 @@ const actions: RunActions = {
               coffee_choice: 'blend',
               note: 'Extra hot',
               quantity: 2,
+              unavailable_quantity: 1,
               unit_price: '120.00',
             },
           ],
@@ -327,5 +367,227 @@ export const ShoppingAsAdministrator: Story = {
       ...actions,
       load: async () => ({ ...shopping, shopping: undefined }),
     },
+  },
+};
+
+const historyRun: OfficeRun = {
+  ...collected,
+  id: 'history-collected-run',
+  title: 'Earlier espresso run',
+};
+const historyDetail: RunDetail = {
+  run: historyRun,
+  shopping: [
+    {
+      shop: 'coffee',
+      item_id: 'espresso',
+      name: 'Espresso',
+      coffee_choice: 'blend',
+      note: 'Extra hot',
+      quantity: 2,
+      unavailable_quantity: 1,
+      collect_quantity: 1,
+      contributions: [],
+    },
+  ],
+  requests: [
+    {
+      id: 'history-request',
+      name: 'Sample colleague',
+      lines: [
+        {
+          id: 'history-line',
+          shop: 'coffee',
+          name: 'Espresso',
+          coffee_choice: 'blend',
+          note: 'Extra hot',
+          quantity: 2,
+          unavailable_quantity: 1,
+          unit_price: '120.00',
+        },
+      ],
+    },
+  ],
+};
+
+export const HistoryWithOutcomes: Story = {
+  args: {
+    linkedRunId: historyRun.id,
+    actions: {
+      ...actions,
+      history: async () => ({ runs: [historyRun], next_cursor: null }),
+      detail: async () => historyDetail,
+    },
+  },
+};
+
+export const HistoryLoading: Story = {
+  args: {
+    actions: {
+      ...actions,
+      history: () => new Promise(() => {}),
+    },
+  },
+};
+
+export const HistoryCancelled: Story = {
+  args: {
+    linkedRunId: 'history-cancelled-run',
+    actions: {
+      ...actions,
+      history: async () => ({
+        runs: [
+          {
+            ...historyRun,
+            id: 'history-cancelled-run',
+            status: 'cancelled',
+            cancelled_reason: 'The bakery closed early.',
+          },
+        ],
+        next_cursor: null,
+      }),
+      detail: async () => ({
+        run: {
+          ...historyRun,
+          id: 'history-cancelled-run',
+          status: 'cancelled',
+          cancelled_reason: 'The bakery closed early.',
+        },
+        shopping: [],
+        requests: [],
+      }),
+    },
+  },
+};
+
+export const HistoryError: Story = {
+  args: {
+    actions: {
+      ...actions,
+      history: async () => {
+        throw new Error('Synthetic history failure');
+      },
+    },
+  },
+};
+
+export const HistoryPagination: Story = {
+  args: {
+    actions: {
+      ...actions,
+      history: async (cursor) =>
+        cursor
+          ? {
+              runs: [
+                { ...historyRun, id: 'older-run', title: 'Older espresso run' },
+              ],
+              next_cursor: null,
+            }
+          : {
+              runs: [historyRun],
+              next_cursor: {
+                before_ended_at: historyRun.ended_at!,
+                before_id: historyRun.id,
+              },
+            },
+      detail: async () => historyDetail,
+    },
+  },
+};
+
+const partialShopping: OfficeRun = {
+  ...shopping,
+  shopping: shopping.shopping?.map((group) => {
+    if (group.item_id !== 'espresso') return group;
+    return {
+      ...group,
+      unavailable_quantity: 1,
+      collect_quantity: 2,
+      contributions: group.contributions.map((contribution) => {
+        if (contribution.request_id !== 'request-1') return contribution;
+        return {
+          ...contribution,
+          unavailable_quantity: 1,
+          collect_quantity: 1,
+          lines: contribution.lines.map((line) => ({
+            ...line,
+            unavailable_quantity: 1,
+            collect_quantity: 1,
+          })),
+        };
+      }),
+    };
+  }),
+};
+
+export const UnavailableRecorded: Story = {
+  args: {
+    ...meta.args,
+    actions: { ...actions, load: async () => partialShopping },
+  },
+};
+
+export const UnavailableOutcome: Story = {
+  render: (args) => {
+    let current: OfficeRun = shopping;
+    return (
+      <RunsPanel
+        {...args}
+        actions={{
+          ...actions,
+          load: async () => current,
+          setUnavailable: async (active, requestId, lineId, quantity) => {
+            current = {
+              ...active,
+              revision: active.revision + 1,
+              shopping: active.shopping?.map((group) => {
+                const contributions = group.contributions.map(
+                  (contribution) => ({
+                    ...contribution,
+                    lines: contribution.lines.map((line) =>
+                      contribution.request_id === requestId &&
+                      line.id === lineId
+                        ? {
+                            ...line,
+                            unavailable_quantity: quantity,
+                            collect_quantity: line.quantity - quantity,
+                          }
+                        : line,
+                    ),
+                  }),
+                );
+                const unavailable = contributions.reduce(
+                  (sum, contribution) =>
+                    sum +
+                    contribution.lines.reduce(
+                      (subtotal, line) => subtotal + line.unavailable_quantity,
+                      0,
+                    ),
+                  0,
+                );
+                return {
+                  ...group,
+                  unavailable_quantity: unavailable,
+                  collect_quantity: group.quantity - unavailable,
+                  contributions: contributions.map((contribution) => {
+                    const unavailableQuantity = contribution.lines.reduce(
+                      (sum, line) => sum + line.unavailable_quantity,
+                      0,
+                    );
+                    return {
+                      ...contribution,
+                      unavailable_quantity: unavailableQuantity,
+                      collect_quantity:
+                        contribution.quantity - unavailableQuantity,
+                    };
+                  }),
+                };
+              }),
+            };
+            return current;
+          },
+        }}
+      />
+    );
   },
 };

@@ -26,6 +26,7 @@ type DraftLine = RequestInput & {
   lineId?: string;
   name: string;
   unit_price: string;
+  unavailable_quantity?: number;
 };
 
 const maxQuantity = 2147483647;
@@ -246,6 +247,7 @@ export function RequestPanel({
         )}
         {lines.map((line, index) => {
           const { unavailable, max } = lineState(line);
+          const unavailableQuantity = line.unavailable_quantity ?? 0;
           return (
             <div key={line.key} className={isEditing ? 'stack' : undefined}>
               <p>
@@ -254,6 +256,11 @@ export function RequestPanel({
                 {line.unit_price} RSD
                 {isEditing && line.lineId && ' · Saved price'}
               </p>
+              {unavailableQuantity > 0 && (
+                <p role="status">
+                  {unavailableQuantity} unavailable of {line.quantity} requested
+                </p>
+              )}
               {unavailable && (
                 <p>
                   {line.lineId

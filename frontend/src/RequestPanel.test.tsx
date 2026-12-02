@@ -17,6 +17,7 @@ const saved: RequestSummary = {
       unit_price: '180.00',
       coffee_choice: 'specialty',
       note: '',
+      unavailable_quantity: 1,
       unavailable: true,
     },
   ],
@@ -30,6 +31,12 @@ const editingActions: RequestActions = {
   edit: vi.fn(),
   withdraw: vi.fn(),
 };
+
+it('shows the original request quantity beside its unavailable outcome', async () => {
+  render(<RequestPanel locked actions={editingActions} />);
+  expect(await screen.findByText('1 unavailable of 2 requested')).toBeVisible();
+  expect(screen.getByText(/2 × Original coffee/)).toBeVisible();
+});
 
 it('keeps draft lines separate and submits choices and notes', async () => {
   const submit = vi.fn().mockResolvedValue({
