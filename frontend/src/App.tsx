@@ -1,3 +1,5 @@
+import { Notifications } from './Notifications';
+import { inspectPush, enablePush, disablePush } from './push';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
@@ -199,30 +201,47 @@ export function App() {
           />
         }
         profile={
-          <Profile
-            account={state.identity.account}
-            saveName={async (name) => {
-              const account = await api.saveProfile(
-                state.identity!.csrf_token,
-                name,
-              );
-              setState((previous) => ({
-                ...previous,
-                identity: { ...state.identity!, account },
-              }));
-            }}
-            changePassword={async (current, password) => {
-              await api.changePassword(
-                state.identity!.csrf_token,
-                current,
-                password,
-              );
-              setState({
-                page: 'signin',
-                notice: 'Password changed. Please sign in.',
-              });
-            }}
-          />
+          <>
+            <Notifications
+              load={api.pushStatus}
+              inspect={inspectPush}
+              save={(values) =>
+                api.pushPreferences(state.identity!.csrf_token, values)
+              }
+              enable={(key) =>
+                enablePush(key, (value) =>
+                  api.pushRegister(state.identity!.csrf_token, value),
+                )
+              }
+              disable={() =>
+                disablePush(() => api.pushRemove(state.identity!.csrf_token))
+              }
+            />
+            <Profile
+              account={state.identity.account}
+              saveName={async (name) => {
+                const account = await api.saveProfile(
+                  state.identity!.csrf_token,
+                  name,
+                );
+                setState((previous) => ({
+                  ...previous,
+                  identity: { ...state.identity!, account },
+                }));
+              }}
+              changePassword={async (current, password) => {
+                await api.changePassword(
+                  state.identity!.csrf_token,
+                  current,
+                  password,
+                );
+                setState({
+                  page: 'signin',
+                  notice: 'Password changed. Please sign in.',
+                });
+              }}
+            />
+          </>
         }
         colleagues={
           state.identity.account.is_administrator ? (

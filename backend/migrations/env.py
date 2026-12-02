@@ -3,6 +3,7 @@ from office.accounts import models  # noqa: F401
 from office.config import Settings
 from office.database import Base
 from office.menus import models as menu_models  # noqa: F401
+from office.notifications import models as notification_models  # noqa: F401
 from office.requests import models as request_models  # noqa: F401
 from office.runs import models as run_models  # noqa: F401
 from sqlalchemy import create_engine, pool

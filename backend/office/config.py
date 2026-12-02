@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     database_password: SecretStr | None = Field(default=None, repr=False)
     database_password_file: Path | None = Field(default=None, repr=False)
     database_host: str = "db"
+    vapid_public_key: str = ""
+    vapid_private_key: SecretStr | None = Field(default=None, repr=False)
+    vapid_private_key_file: Path | None = Field(default=None, repr=False)
+    vapid_subject: str = ""
     public_origin: str = "https://testserver"
 
     @classmethod
@@ -35,6 +39,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def connection_url(self):
+        if self.vapid_private_key_file:
+            try:
+                self.vapid_private_key = SecretStr(self.vapid_private_key_file.read_text())
+            except OSError:
+                raise ValueError("Cannot read VAPID_PRIVATE_KEY_FILE") from None
         if self.database_password_file:
             try:
                 self.database_password = SecretStr(

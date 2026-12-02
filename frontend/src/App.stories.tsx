@@ -30,26 +30,36 @@ export const Home: StoryObj<typeof App> = {
   beforeEach: () =>
     stubFetch(async (input) =>
       Response.json(
-        String(input).endsWith('/colleagues') ||
-          String(input).endsWith('/menus')
-          ? []
-          : String(input).endsWith('/runs/active')
-            ? null
-            : String(input).endsWith('/home')
-              ? {
-                  active_run: null,
-                  history: [],
-                }
-              : {
-                  account: {
-                    id: 'synthetic-app',
-                    email: 'colleague@example.com',
-                    display_name: 'Test colleague',
-                    is_administrator: true,
-                    is_menu_maintainer: true,
+        String(input).endsWith('/notifications')
+          ? {
+              preferences: {
+                new_runs: true,
+                closing_reminders: true,
+                joined_updates: true,
+              },
+              public_key: '',
+              device_enabled: false,
+            }
+          : String(input).endsWith('/colleagues') ||
+              String(input).endsWith('/menus')
+            ? []
+            : String(input).endsWith('/runs/active')
+              ? null
+              : String(input).endsWith('/home')
+                ? {
+                    active_run: null,
+                    history: [],
+                  }
+                : {
+                    account: {
+                      id: 'synthetic-app',
+                      email: 'colleague@example.com',
+                      display_name: 'Test colleague',
+                      is_administrator: true,
+                      is_menu_maintainer: true,
+                    },
+                    csrf_token: 'synthetic-csrf',
                   },
-                  csrf_token: 'synthetic-csrf',
-                },
       ),
     ),
 };

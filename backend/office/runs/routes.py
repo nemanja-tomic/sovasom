@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from office.accounts.models import Account, Grant
 from office.accounts.routes import database, locked_office_member, office_member
+from office.notifications.delivery import enqueue_new_run
 from office.runs.details import request_rows, retained_requests, shopping_list
 from office.runs.lifecycle import close_due_runs, close_requests
 from office.runs.models import Run, RunCloseJob
@@ -135,6 +136,7 @@ def announce(
         db.add(run)
         db.flush()
         db.add(RunCloseJob(run_id=run.id, due_at=closes_at))
+        enqueue_new_run(db, run, now)
         db.commit()
     except IntegrityError:
         db.rollback()

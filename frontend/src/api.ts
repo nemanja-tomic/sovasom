@@ -132,6 +132,28 @@ function changeRun(
 }
 
 export const api = {
+  pushStatus: () =>
+    request<import('./Notifications').PushStatus>('/notifications'),
+  pushPreferences: (
+    csrf: string,
+    values: import('./Notifications').Categories,
+  ) =>
+    request('/notifications/preferences', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify(values),
+    }),
+  pushRegister: (csrf: string, values: PushSubscriptionJSON) =>
+    request('/notifications/device', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ endpoint: values.endpoint, keys: values.keys }),
+    }),
+  pushRemove: (csrf: string) =>
+    request('/notifications/device', {
+      method: 'DELETE',
+      headers: { 'X-CSRF-Token': csrf },
+    }),
   ownRequest: (id: string) =>
     request<RequestSummary | null>(`/office/runs/${id}/request`),
   submitRequest: (csrf: string, id: string, lines: RequestInput[]) =>

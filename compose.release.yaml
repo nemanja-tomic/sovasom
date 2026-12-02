@@ -22,6 +22,9 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_PASSWORD_FILE: /run/secrets/database_password
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?HTTPS origin required}
     secrets: [database_password]
     networks: [data, edge]
@@ -39,9 +42,12 @@ services:
     command: ["uv", "run", "--frozen", "--no-dev", "python", "-m", "office.runs.worker"]
     environment:
       DATABASE_PASSWORD_FILE: /run/secrets/database_password
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?HTTPS origin required}
     secrets: [database_password]
-    networks: [data]
+    networks: [data, edge]
     depends_on:
       db: {condition: service_healthy}
   web:

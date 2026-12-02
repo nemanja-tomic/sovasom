@@ -531,3 +531,12 @@ input[type='checkbox'] {
   border-radius: 12px;
   min-height: 48px;
 }
+
+.notifications fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.notifications legend {
+  margin-bottom: var(--space-2);
+}
