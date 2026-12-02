@@ -218,7 +218,8 @@ def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path,
     destination = root / "new-host"
     script = REPO / "scripts/provision-host.py"
     wrapper = (
-        "import runpy; from unittest.mock import patch; "
+        "import runpy,sys; from unittest.mock import patch; "
+        f"sys.path.insert(0, {str(REPO / 'scripts')!r});"
         "a=patch('platform.system',return_value='Darwin');a.start();"
         "b=patch('platform.machine',return_value='x86_64');b.start();"
         f"runpy.run_path({str(script)!r},run_name='__main__')"
@@ -422,3 +423,89 @@ def test_missing_backup_tool_does_not_stop_services_or_enter_maintenance(
     assert "preflight" in result.stderr.lower()
     assert not (root / "maintenance").exists()
     assert not log.exists()
+
+
+@pytest.fixture
+def provision(host, tmp_path):
+    _, root, log = host
+    destination = root / "push-host"
+    script = REPO / "scripts/provision-host.py"
+    wrapper = (
+        "import runpy,sys; from unittest.mock import patch; "
+        f"sys.path.insert(0, {str(REPO / 'scripts')!r});"
+        "patch('platform.system',return_value='Darwin').start();"
+        "patch('platform.machine',return_value='x86_64').start();"
+        f'runpy.run_path({str(script)!r},run_name="__main__")'
+    )
+
+    def configure(push):
+        return subprocess.run(
+            [sys.executable, "-c", wrapper, "--root", str(destination)],
+            input=json.dumps(
+                {
+                    "hostname": "office.example.com",
+                    "database_password": "synthetic-only-password-32-characters",
+                    "backup_recipient": "synthetic",
+                    **push,
+                }
+            ),
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "HOME": str(tmp_path),
+                "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+                "COMMAND_LOG": str(log),
+            },
+        )
+
+    return configure, destination
+
+
+def test_host_push_configuration_is_private_and_survives_setup_reruns(provision, vapid_setup):
+    from dotenv import dotenv_values
+
+    configure, root = provision
+    for values in (vapid_setup, vapid_setup, {}):
+        result = configure(values)
+        assert result.returncode == 0, result.stderr
+        saved = dotenv_values(root / "runtime.env", interpolate=False)
+        for key, value in vapid_setup.items():
+            assert saved[key.upper()] == value
+        assert (root / "runtime.env").stat().st_mode & 0o777 == 0o600
+        assert vapid_setup["vapid_private_key"] not in result.stdout + result.stderr
+        assert (root / "database-password").read_text() == "synthetic-only-password-32-characters"
+
+
+def test_host_rejects_mismatched_keys_without_changing_configuration(provision, vapid_setup):
+    configure, root = provision
+    assert configure(vapid_setup).returncode == 0
+    original = (root / "runtime.env").read_text()
+    result = configure({**vapid_setup, "vapid_private_key": "invalid-private-key"})
+    assert result.returncode == 1
+    assert (root / "runtime.env").read_text() == original
+    assert "invalid-private-key" not in result.stdout + result.stderr
+
+
+def test_host_refuses_accidental_vapid_rotation_and_keeps_existing_runtime(provision, vapid_setup):
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    configure, root = provision
+    assert configure(vapid_setup).returncode == 0
+    original = (root / "runtime.env").read_text()
+    public = (
+        ec.derive_private_key(67890, ec.SECP256R1())
+        .public_key()
+        .public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    )
+    different = {
+        **vapid_setup,
+        "vapid_private_key": base64.urlsafe_b64encode((67890).to_bytes(32, "big")).decode(),
+        "vapid_public_key": base64.urlsafe_b64encode(public).decode(),
+    }
+    result = configure(different)
+    assert result.returncode == 1
+    assert (root / "runtime.env").read_text() == original

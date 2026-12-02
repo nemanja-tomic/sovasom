@@ -69,7 +69,9 @@ The backup AWS role uses OIDC, never a permanent AWS credential on the mini.
 
 Set repository secret `HOST_SETUP_JSON` with keys `hostname`, `database_password`,
 `backup_recipient` (public age recipient) and, **first setup only**, `bootstrap`
-with `email`, `display_name`, `password`. Run **Configure existing Mac mini** from
+with `email`, `display_name`, `password`. Optional `vapid_public_key`,
+`vapid_private_key` and `vapid_subject` fields configure push together; see [push setup](push.md#configure-the-existing-deployment) for key
+formats and the apply sequence. Run **Configure existing Mac mini** from
 main. It sends secret JSON on verified SSH stdin, separately from the source
 archive, and writes files outside the checkout. After initialization succeeds,
 remove `bootstrap` from this GitHub secret immediately and from temporary operator

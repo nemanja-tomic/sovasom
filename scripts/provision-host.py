@@ -10,6 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from dotenv import dotenv_values
+from push_configuration import FIELDS as PUSH_FIELDS
+from push_configuration import push_configuration
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -43,6 +47,16 @@ def main():
     password = values["database_password"]
     if len(password) < 32 or "\n" in password:
         raise ValueError("Use a generated single-line password of at least 32 characters")
+    push = push_configuration(values)
+    runtime_file = root / "runtime.env"
+    previous = dotenv_values(runtime_file, interpolate=False) if runtime_file.exists() else {}
+    old_push = {
+        field: previous[field.upper()] for field in PUSH_FIELDS if previous.get(field.upper())
+    }
+    old_push = push_configuration(old_push)
+    if push and old_push and push["vapid_private_key"] != old_push["vapid_private_key"]:
+        raise ValueError("Reuse the configured VAPID pair; rotation needs subscription migration.")
+    push = push or old_push
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     root.chmod(0o700)
     secret = root / "database-password"
@@ -61,11 +75,13 @@ def main():
     )
     (root / "tls").mkdir(mode=0o700, exist_ok=True)
     (root / "tls/served").mkdir(mode=0o700, exist_ok=True)
-    (root / "runtime.env").write_text(
+    runtime_file.write_text(
         f"SITE_ADDRESS={hostname}\nPUBLIC_ORIGIN={origin}\n"
         f"HTTP_PORT={ports['http_port']}\nHTTPS_PORT={ports['https_port']}\n"
         f"TLS_CONFIGURATION={tls_configuration}\n"
+        + "".join(f"{field.upper()}={value}\n" for field, value in push.items())
     )
+    runtime_file.chmod(0o600)
     if "bootstrap" in values and not (root / "active.json").exists():
         (root / "bootstrap.json").write_text(json.dumps(values["bootstrap"]))
     (root / "backup-recipient.txt").write_text(values["backup_recipient"])

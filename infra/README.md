@@ -208,6 +208,9 @@ deployment directory, archive namespace and three existing private files:
   for first initialization only, bootstrap account credentials. Export these from
   your password manager; keep originals and private backup recovery keys there.
 
+For optional device notifications, add the three VAPID fields to that same private
+host setup JSON; follow [push configuration](../docs/push.md#configure-the-existing-deployment).
+
 Keep credential exports outside the checkout or in ignored `.scratch/private/`
 files; tracked/unignored input files inside the checkout are rejected.
 

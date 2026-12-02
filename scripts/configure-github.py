@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 from backup import ssh_port
+from push_configuration import FIELDS as PUSH_FIELDS
+from push_configuration import push_configuration
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 APPLICATION_INPUTS = (
@@ -173,10 +175,15 @@ def prepare(config, non_interactive, parent):
         "https_port",
         "public_https_port",
         "dns_tls",
+        *PUSH_FIELDS,
     }:
         raise ConfigurationError(
             "Host setup contains unexpected fields; do not include recovery keys."
         )
+    try:
+        setup.update(push_configuration(setup))
+    except ValueError as error:
+        raise ConfigurationError(str(error)) from None
     for key in ("http_port", "https_port", "public_https_port"):
         service_port = setup.get(key, 80 if key == "http_port" else 443)
         if type(service_port) is not int or not 1 <= service_port <= 65535:

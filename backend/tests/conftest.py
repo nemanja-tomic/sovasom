@@ -63,3 +63,26 @@ def sign_in(client, password="synthetic password only", email="colleague@example
         json={"email": email, "password": password},
         headers={"Origin": "https://testserver", "X-CSRF-Token": token},
     )
+
+
+@pytest.fixture
+def vapid_setup():
+    """Fictional P-256 pair; never usable as operator configuration."""
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.derive_private_key(12345, ec.SECP256R1())
+    public = key.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+
+    def encode(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+    return {
+        "vapid_public_key": encode(public),
+        "vapid_private_key": encode((12345).to_bytes(32, "big")),
+        "vapid_subject": "mailto:push@example.com",
+    }

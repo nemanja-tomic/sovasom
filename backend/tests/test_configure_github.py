@@ -253,3 +253,81 @@ def test_custom_https_mapping_is_uploaded_in_private_setup(operator):
     upload = next(entry for entry in records(log) if "HOST_SETUP_JSON" in entry["args"])
     assert json.loads(upload["payload"])["https_port"] == 9443
     assert json.loads(upload["payload"])["public_https_port"] == 10443
+
+
+def test_push_keys_are_uploaded_only_in_private_host_setup(operator, vapid_setup):
+    run, config, setup, log = operator
+    values = json.loads(setup.read_text())
+    values.update(vapid_setup)
+    setup.write_text(json.dumps(values))
+    result = run()
+    assert result.returncode == 0, result.stderr
+    upload = next(entry for entry in records(log) if "HOST_SETUP_JSON" in entry["args"])
+    assert all(json.loads(upload["payload"])[key] == value for key, value in vapid_setup.items())
+    assert (
+        vapid_setup["vapid_private_key"] not in result.stdout + result.stderr + config.read_text()
+    )
+    assert not any(
+        entry["args"][:2] == ["variable", "set"] and "VAPID" in str(entry) for entry in records(log)
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"vapid_private_key": ""},
+        {"vapid_private_key": "not-a-private-key"},
+        {"vapid_subject": "mailto:push@example.com\nINJECTED=value"},
+        {"vapid_subject": "http://example.com"},
+    ],
+)
+def test_invalid_push_inputs_block_uploads_without_disclosing_keys(operator, vapid_setup, change):
+    run, _, setup, log = operator
+    values = json.loads(setup.read_text())
+    values.update(vapid_setup)
+    values.update(change)
+    setup.write_text(json.dumps(values))
+    result = run()
+    assert result.returncode == 1
+    assert not any("set" in entry["args"] for entry in records(log))
+    assert vapid_setup["vapid_private_key"] not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("encoding", ["pem", "der"])
+def test_push_private_key_formats_are_normalized_before_upload(operator, vapid_setup, encoding):
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    run, _, setup, log = operator
+    key = ec.derive_private_key(12345, ec.SECP256R1())
+    encoded = key.private_bytes(
+        serialization.Encoding.PEM if encoding == "pem" else serialization.Encoding.DER,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    private = encoded.decode() if encoding == "pem" else base64.urlsafe_b64encode(encoded).decode()
+    values = json.loads(setup.read_text())
+    values.update(vapid_setup, vapid_private_key=private)
+    setup.write_text(json.dumps(values))
+    result = run()
+    assert result.returncode == 0, result.stderr
+    upload = next(entry for entry in records(log) if "HOST_SETUP_JSON" in entry["args"])
+    assert json.loads(upload["payload"])["vapid_private_key"] == vapid_setup["vapid_private_key"]
+    assert private not in result.stdout + result.stderr
+
+
+def test_valid_but_mismatched_push_keys_block_uploads(operator, vapid_setup):
+    import base64
+
+    run, _, setup, log = operator
+    values = json.loads(setup.read_text())
+    values.update(vapid_setup)
+    values["vapid_private_key"] = base64.urlsafe_b64encode((67890).to_bytes(32, "big")).decode()
+    setup.write_text(json.dumps(values))
+    result = run()
+    assert result.returncode == 1
+    assert "matching P-256" in result.stderr
+    assert not any("set" in entry["args"] for entry in records(log))
+    assert values["vapid_private_key"] not in result.stdout + result.stderr

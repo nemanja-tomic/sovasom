@@ -47,3 +47,13 @@ all 110 tests, including the 50 previously mismatching existing-screen visuals. 
 non-Linux snapshot-writing guard and documented the required container workflow.
 Frontend formatting, ESLint, TypeScript, all 31 unit tests and the Storybook build pass.
 The native update command is rejected with a pointer to the container instructions.
+
+Push operator setup follow-up: configure-github accepts and validates the three optional
+VAPID fields in private host setup JSON, including matching P-256 pairs and raw/DER/PEM
+private key normalization. Provisioning persists them in the protected runtime file,
+preserves keys on omitted-field reruns and rejects accidental rotation. The existing
+secret/SSH/Compose path carries them to API and worker. Documentation records input
+locations and the configure/release sequence. Full backend validation passed 183 tests;
+the additional valid-but-mismatched-key regression also passed. Ruff passed. Operator
+secret upload, host configuration and deployment remain intentionally unexecuted pending
+user input; private key material was not read or modified during implementation.
