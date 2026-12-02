@@ -7,11 +7,12 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from office.accounts.models import Account, Installation, LoginSession, Membership
-from office.notifications.models import Delivery, Preferences, Subscription
+from office.notifications.models import ClosingReminder, Delivery, Preferences, Subscription
+from office.requests.models import SubmittedRequest
 from office.runs.models import Run
 
 
-def eligible(db, subscription, now):
+def eligible(db, subscription, now, category="new_runs"):
     session = db.get(LoginSession, subscription.session_hash)
     if not session or session.revoked_at or session.expires_at <= now:
         return False
@@ -24,7 +25,7 @@ def eligible(db, subscription, now):
         and not account.temporary_password_expires_at
         and member
         and member.active
-        and (not preferences or preferences.new_runs)
+        and (not preferences or getattr(preferences, category))
     )
 
 
@@ -42,8 +43,65 @@ def enqueue_new_run(db, run, now):
             )
 
 
+def reconcile_reminders(sessions, now):
+    """Recompute unsent due times from current deadlines under the office lock.
+
+    No snapshot of future eligibility is persisted. The durable decision survives
+    subscription removal and extension, while per-device jobs retain leased retries.
+    """
+    with sessions.begin() as db:
+        db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
+        for job in db.scalars(
+            select(Delivery)
+            .where(
+                Delivery.category == "closing_reminders",
+                Delivery.completed_at.is_(None),
+                Delivery.attempts == 0,
+            )
+            .with_for_update()
+        ):
+            run = db.get(Run, job.run_id)
+            if run and run.status == "accepting":
+                job.due_at = max(now, run.closes_at - timedelta(minutes=2))
+                job.expires_at = run.closes_at
+        for run in db.scalars(select(Run).where(Run.status == "accepting")):
+            if run.closes_at <= now or run.closes_at - timedelta(minutes=2) > now:
+                continue
+            # Initially short runs skip reminders; a deadline edit may enable one.
+            if not run.reminders_enabled:
+                continue
+            recipients = {}
+            for subscription in db.scalars(select(Subscription)):
+                session = db.get(LoginSession, subscription.session_hash)
+                if session and session.account_id != run.runner_id:
+                    if eligible(db, subscription, now, "closing_reminders"):
+                        recipients.setdefault(session.account_id, []).append(subscription)
+            for account_id, devices in recipients.items():
+                if db.get(ClosingReminder, (run.id, account_id)):
+                    continue
+                if db.scalar(
+                    select(SubmittedRequest.id).where(
+                        SubmittedRequest.run_id == run.id,
+                        SubmittedRequest.account_id == account_id,
+                    )
+                ):
+                    continue
+                db.add(ClosingReminder(run_id=run.id, account_id=account_id, enqueued_at=now))
+                for subscription in devices:
+                    db.add(
+                        Delivery(
+                            run_id=run.id,
+                            subscription_id=subscription.id,
+                            category="closing_reminders",
+                            due_at=now,
+                            expires_at=run.closes_at,
+                        )
+                    )
+
+
 def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
     """Claim durably before I/O; abandoned claims become available after one minute."""
+    reconcile_reminders(sessions, now)
     for _ in range(limit):
         if clock is not None:
             now = clock()
@@ -76,10 +134,10 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
             subscription = db.get(Subscription, job.subscription_id)
             run = db.get(Run, job.run_id)
             if (
-                job.expires_at <= now
+                (job.expires_at <= now and job.category != "closing_reminders")
                 or job.attempts > 5
                 or not subscription
-                or not eligible(db, subscription, now)
+                or not eligible(db, subscription, now, job.category)
                 or not run
                 or run.status != "accepting"
                 or run.closes_at <= now
@@ -87,6 +145,26 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
                 job.completed_at = now
                 db.commit()
                 continue
+            if job.category == "closing_reminders":
+                session = db.get(LoginSession, subscription.session_hash)
+                submitted = db.scalar(
+                    select(SubmittedRequest.id).where(
+                        SubmittedRequest.run_id == run.id,
+                        SubmittedRequest.account_id == session.account_id,
+                    )
+                )
+                if submitted:
+                    job.completed_at = now
+                    db.commit()
+                    continue
+                if run.closes_at - timedelta(minutes=2) > now:
+                    job.attempts -= 1
+                    job.claim = None
+                    job.due_at = run.closes_at - timedelta(minutes=2)
+                    job.expires_at = run.closes_at
+                    db.commit()
+                    continue
+                job.expires_at = run.closes_at
             runner = db.get(Account, run.runner_id)
             payload = {
                 "title": "New office run",
@@ -96,6 +174,10 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
                 "tag": f"new-run-{run.id}",
                 "url": f"/?run={run.id}",
             }
+            if job.category == "closing_reminders":
+                payload.update(
+                    title="Requests closing soon", body=run.title, tag=f"closing-reminder-{run.id}"
+                )
             try:
                 status = transport(
                     subscription, payload, max(1, int((job.expires_at - now).total_seconds()))

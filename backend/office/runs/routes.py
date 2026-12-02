@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from office.accounts.models import Account, Grant
 from office.accounts.routes import database, locked_office_member, office_member
 from office.notifications.delivery import enqueue_new_run
+from office.notifications.models import Delivery
 from office.requests.models import RequestLine, SubmittedRequest
 from office.runs.details import request_rows, retained_requests, shopping_list
 from office.runs.lifecycle import close_due_runs, close_requests
@@ -136,6 +137,7 @@ def announce(
         created_at=now,
         closes_at=closes_at,
         duration_minutes=values.duration_minutes,
+        reminders_enabled=values.duration_minutes > 2,
     )
     try:
         db.add(run)
@@ -212,10 +214,22 @@ def change_deadline(
     db: Annotated[Session, Depends(database)],
 ):
     run, now = require_run(db, request, actor, run_id, values.revision, required_status="accepting")
+    run.reminders_enabled = True
     run.closes_at = now + timedelta(minutes=values.duration_minutes)
     run.duration_minutes = values.duration_minutes
     run.revision += 1
     close_job(db, run.id).due_at = run.closes_at
+    for delivery in db.scalars(
+        select(Delivery)
+        .where(
+            Delivery.run_id == run.id,
+            Delivery.category == "closing_reminders",
+            Delivery.completed_at.is_(None),
+        )
+        .with_for_update()
+    ):
+        delivery.due_at = max(now, run.closes_at - timedelta(minutes=2))
+        delivery.expires_at = run.closes_at
     db.commit()
     return serialize_run(run, db)
 
@@ -315,9 +329,7 @@ def history(
 ):
     if (before_ended_at is None) != (before_id is None):
         raise HTTPException(422, "Both history cursor fields are required.")
-    query = select(Run).where(
-        Run.status.in_(["collected", "cancelled"]), Run.ended_at.is_not(None)
-    )
+    query = select(Run).where(Run.status.in_(["collected", "cancelled"]), Run.ended_at.is_not(None))
     if before_ended_at is not None and before_id is not None:
         query = query.where(
             or_(

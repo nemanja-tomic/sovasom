@@ -86,3 +86,14 @@ files are local verification evidence and must stay outside tracked paths.
 
 Dependencies verified on 2 December 2026: [pywebpush 2.5.0](https://pypi.org/project/pywebpush/2.5.0/)
 and [cryptography 51.0.0](https://pypi.org/project/cryptography/51.0.0/), pinned with their lockfile.
+
+Closing reminders are reconciled every worker poll against the current deadline.
+Runs announced for two minutes or less skip reminders unless their deadline is
+subsequently edited. At two minutes remaining (or immediately after shortening),
+currently eligible colleagues without a submitted request receive one logical
+reminder across their enabled devices. Withdrawal before dispatch restores eligibility.
+The durable colleague/run decision survives restarts, device removal and extensions;
+individual devices reuse the leased, bounded delivery mechanism. Dispatch rechecks
+submission, membership, category and session validity. Closed or expired runs never
+replay reminders. The worker runs continuously, including outside office hours and
+for runs announced at 14:59; no per-reminder GitHub schedule is required.

@@ -151,6 +151,25 @@ test('account categories, subscription ownership, audience and session revocatio
       'title',
       'url',
     ]);
+    const changed = await api(
+      page,
+      `/office/runs/${run!.id}/deadline`,
+      { revision: run!.revision, duration_minutes: 1 },
+      'PUT',
+    );
+    expect(changed.status).toBe(200);
+    run = changed.body;
+    await expect.poll(() => records().length).toBe(4);
+    const reminder = records().find(
+      (row) => row.payload.title === 'Requests closing soon',
+    );
+    expect(reminder.payload.closes_at).toBe(changed.body.closes_at);
+    await other.goto(reminder.payload.url);
+    await expect(other.getByText('Runner: Test colleague')).toBeVisible();
+    expect(
+      (await api(other, `/office/runs/${run!.id}`, undefined, 'GET')).body.run
+        .closes_at,
+    ).toBe(changed.body.closes_at);
     await api(page, `/office/runs/${run!.id}/cancel`, {
       revision: run!.revision,
     });

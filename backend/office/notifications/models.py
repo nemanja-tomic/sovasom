@@ -31,7 +31,9 @@ class Subscription(Base):
 
 class Delivery(Base):
     __tablename__ = "push_deliveries"
-    __table_args__ = (UniqueConstraint("run_id", "subscription_id"),)
+    __table_args__ = (
+        UniqueConstraint("run_id", "subscription_id", "category", name="uq_delivery_category"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
     subscription_id: Mapped[uuid.UUID] = mapped_column(
@@ -39,6 +41,16 @@ class Delivery(Base):
     )
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    category: Mapped[str] = mapped_column(String(32), default="new_runs", server_default="new_runs")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     claim: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ClosingReminder(Base):
+    """One durable fan-out decision per colleague/run, independent of devices."""
+
+    __tablename__ = "closing_reminders"
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    enqueued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
