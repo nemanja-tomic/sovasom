@@ -1,8 +1,12 @@
 # 18: Verify real-iPhone push and release readiness
 
-Status: ready-for-agent
+Status: done
 Blocked by: [11: Delete an account while preserving shared history](11-delete-account.md), [13: Receive updates to runs joined](13-joined-run-updates.md), [14: Receive one timely closing reminder](14-closing-reminders.md), [17: Deploy and recover the application on the Mac mini](17-deploy-mac-mini.md)
 Parent: [Approved office-ordering specification](../../office-ordering/spec.md)
+
+The original evidence checklist below is retained for later execution. Completion
+is governed by the revised acceptance in the closure record; unchecked items do
+not represent passing tests.
 
 **What to build:** The operator has recorded evidence that the assembled release and optional push experience work on the claimed iPhone baseline and current iOS, with recovery and automated checks already in place.
 
@@ -39,3 +43,29 @@ passed; Ruff and public configuration validation passed. Full backend attempt:
 118 passed, 99 setup errors because TEST_DATABASE_URL was not configured. Docker
 socket access was denied. No Storybook, visual, integrated browser, device or
 operational check was newly executed in this preparation. No live event was sent.
+
+## Comments
+
+### Revised acceptance and closure — 2 December 2026
+
+The operator requested deferring further manual testing and explicitly accepted
+**documented test cases as acceptance for this ticket**. Ticket 18 is done under
+that revised criterion. The [release acceptance guide](../../../docs/release-acceptance.md)
+contains procedures and expected outcomes for all original acceptance areas and
+remains the place to resume testing. The original evidence checklist stays
+unchecked rather than misrepresent deferred checks as passes. The parent spec
+and resolved decisions have not been edited.
+
+Operator-reported device observations and remaining work are retained in ignored
+`.scratch/private/release-acceptance/device-results.md`. Actual device results
+remain private under the repository public-configuration rule; operator reports
+are distinguished from instrumented agent verification in that record.
+
+Deferred checks include denial/revocation/re-enable, normally closed/force-quit/
+reboot, reconnect after expiry, access-lost navigation, full category/privacy/stale
+and reminder matrices, multi-device eligibility loss, and fresh assembled CI and
+operational evidence review. No deferred check is claimed passed and no full
+release-readiness verification is implied by documentation acceptance. Earlier
+preparation results remain as recorded above; no application behavior changed in
+this closure. No additional device trials are required to close this ticket under
+the operator's revised acceptance.

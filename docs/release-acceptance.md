@@ -1,13 +1,20 @@
 # First usable release acceptance
 
-Ticket 18 is an evidence gate. The operator selected current iOS only and
-authorized the live deployment for acceptance on 2 December 2026, including
-new-run notifications to colleagues after the operator informs them. Record its exact
-version before testing; older iOS support is not claimed by this acceptance. This reusable checklist records no device or live
-deployment passes. Keep a completed copy and all screenshots, logs, device details,
-deployment values and CI links under ignored `.scratch/private/release-acceptance/`
-or private operator custody. Never paste subscription endpoints or credentials
-into issues or tracked files. Leave unperformed checks explicitly unperformed.
+On 2 December 2026 the operator accepted documented test cases as completion
+of ticket 18 and deferred remaining execution. Ticket closure records that revised
+criterion; unchecked cases below remain unperformed, not passed. Use this guide
+for later testing without reopening the implementation ticket.
+
+The operator selected current iOS only and authorized live-deployment trials,
+including new-run notifications to colleagues after informing them. Record the
+exact tested iOS version privately; older iOS support is not claimed.
+
+This reusable checklist records no device or live deployment passes. Completed
+observations and a remaining-work summary are in ignored
+`.scratch/private/release-acceptance/device-results.md`. Keep a completed copy and
+all screenshots, logs, device details, deployment values and CI links under that
+private directory or private operator custody. Never paste subscription endpoints
+or credentials into tracked files. Leave unperformed checks explicitly unperformed.
 
 ## Record and prerequisites
 
@@ -119,10 +126,13 @@ artifact references privately. Do not update visual baselines merely to get gree
   setup, CI or operational check. Keep release acceptance incomplete while agreed
   prerequisites lack verified evidence. Successful push trials remain best effort.
 
-## Sign-off
+## Future execution sign-off
+
+These checks describe full evidence collection when testing resumes. They are
+separate from ticket 18 closure under the revised documentation criterion.
 
 - [ ] The agreed current-iOS baseline and all applicable matrix rows have actual results.
 - [ ] Automated and operational evidence applies to this candidate; exceptions
   have an explicit operator disposition and no unverified prerequisite is hidden.
 - [ ] The operator records the release decision privately. Only then complete
-  ticket 18's first-usable-release checklist, retaining private evidence custody.
+  the execution checklist, retaining private evidence custody.
