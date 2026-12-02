@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { Account, Handoff, Permissions } from './api';
+import type { Account, Colleague, Handoff, Permissions } from './api';
+import { MembershipAction } from './MembershipAction';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
 import { TextField } from './design-system/TextField';
@@ -9,15 +10,22 @@ export function Colleagues({
   create,
   save,
   reset,
+  ownId,
+  changeMembership,
 }: {
   reset?: (id: string, email?: string) => Promise<Handoff>;
-  load: () => Promise<Account[]>;
+  ownId?: string;
+  changeMembership?: (
+    id: string,
+    action: 'remove' | 'restore',
+  ) => Promise<Colleague>;
+  load: () => Promise<Colleague[]>;
   create: (
     values: Permissions & { email: string; display_name: string },
   ) => Promise<Handoff>;
   save: (id: string, values: Partial<Permissions>) => Promise<Account>;
 }) {
-  const [people, setPeople] = useState<Account[]>([]);
+  const [people, setPeople] = useState<Colleague[]>([]);
   const [handoff, setHandoff] = useState<Handoff>();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -167,81 +175,116 @@ export function Colleagues({
           <div className="stack colleague-details">
             <h3>{person.display_name}</h3>
             <p>{person.email}</p>
-            {reset && (
-              <form
-                className="stack"
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  const email = String(
-                    new FormData(event.currentTarget).get('email'),
-                  );
-                  setPending(true);
-                  setError('');
+            {person.membership_active === false ? (
+              <p>Office access ended</p>
+            ) : (
+              <>
+                {reset && (
+                  <form
+                    className="stack"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      const email = String(
+                        new FormData(event.currentTarget).get('email'),
+                      );
+                      setPending(true);
+                      setError('');
 
+                      try {
+                        const result = await reset(person.id, email);
+                        setHandoff(result);
+                        setPeople((rows) =>
+                          rows.map((row) =>
+                            row.id === result.colleague.id
+                              ? result.colleague
+                              : row,
+                          ),
+                        );
+                      } catch (error) {
+                        setError(
+                          error instanceof Error
+                            ? error.message
+                            : 'Could not reset credentials.',
+                        );
+                      } finally {
+                        setPending(false);
+                      }
+                    }}
+                  >
+                    <TextField
+                      label={`Login email for ${person.display_name}`}
+                      name="email"
+                      type="email"
+                      defaultValue={person.email}
+                      required
+                      maxLength={320}
+                      disabled={pending || !!handoff}
+                    />
+                    <p>
+                      Reset ends every session and issues a once-shown 24-hour
+                      temporary password. Confirm identity outside the app
+                      before handoff.
+                    </p>
+                    <Button type="submit" disabled={pending || !!handoff}>
+                      Reset credentials for {person.display_name}
+                    </Button>
+                  </form>
+                )}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={person.is_administrator}
+                    disabled={pending || !!handoff}
+                    onChange={(event) =>
+                      void update(person, {
+                        is_administrator: event.target.checked,
+                      })
+                    }
+                  />{' '}
+                  Office administrator for {person.display_name}
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={person.is_menu_maintainer}
+                    disabled={pending || !!handoff}
+                    onChange={(event) =>
+                      void update(person, {
+                        is_menu_maintainer: event.target.checked,
+                      })
+                    }
+                  />{' '}
+                  Menu maintainer for {person.display_name}
+                </label>
+              </>
+            )}
+            {changeMembership && person.id !== ownId && (
+              <MembershipAction
+                key={String(person.membership_active !== false)}
+                kind={person.membership_active === false ? 'restore' : 'remove'}
+                name={person.display_name}
+                disabled={pending || !!handoff}
+                onConfirm={async () => {
+                  const action =
+                    person.membership_active === false ? 'restore' : 'remove';
+                  setPending(true);
+                  setNotice('');
                   try {
-                    const result = await reset(person.id, email);
-                    setHandoff(result);
+                    const saved = await changeMembership(person.id, action);
                     setPeople((rows) =>
-                      rows.map((row) =>
-                        row.id === result.colleague.id ? result.colleague : row,
-                      ),
+                      rows.map((row) => (row.id === saved.id ? saved : row)),
                     );
-                  } catch (error) {
-                    setError(
-                      error instanceof Error
-                        ? error.message
-                        : 'Could not reset credentials.',
+                    setNotice(
+                      action === 'restore'
+                        ? 'Office access restored.'
+                        : 'Office access removed.',
                     );
                   } finally {
                     setPending(false);
                   }
                 }}
-              >
-                <TextField
-                  label={`Login email for ${person.display_name}`}
-                  name="email"
-                  type="email"
-                  defaultValue={person.email}
-                  required
-                  maxLength={320}
-                  disabled={pending || !!handoff}
-                />
-                <p>
-                  Reset ends every session and issues a once-shown 24-hour
-                  temporary password. Confirm identity outside the app before
-                  handoff.
-                </p>
-                <Button type="submit" disabled={pending || !!handoff}>
-                  Reset credentials for {person.display_name}
-                </Button>
-              </form>
+              />
             )}
-            <label>
-              <input
-                type="checkbox"
-                checked={person.is_administrator}
-                disabled={pending || !!handoff}
-                onChange={(event) =>
-                  void update(person, {
-                    is_administrator: event.target.checked,
-                  })
-                }
-              />{' '}
-              Office administrator for {person.display_name}
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={person.is_menu_maintainer}
-                disabled={pending || !!handoff}
-                onChange={(event) =>
-                  void update(person, {
-                    is_menu_maintainer: event.target.checked,
-                  })
-                }
-              />{' '}
-              Menu maintainer for {person.display_name}
-            </label>
           </div>
         </Postcard>
       ))}

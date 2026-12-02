@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { MembershipAction } from './MembershipAction';
 import type { Account } from './api';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
@@ -8,8 +9,10 @@ export function Profile({
   account,
   saveName,
   changePassword,
+  leaveOffice,
 }: {
   account: Account;
+  leaveOffice?: () => Promise<void>;
   saveName: (name: string) => Promise<void>;
   changePassword: (current: string, password: string) => Promise<void>;
 }) {
@@ -104,6 +107,13 @@ export function Profile({
             Change password
           </Button>
         </form>
+        {leaveOffice && (
+          <MembershipAction
+            kind="leave"
+            disabled={pending}
+            onConfirm={leaveOffice}
+          />
+        )}
       </section>
     </Postcard>
   );

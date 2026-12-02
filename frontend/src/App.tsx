@@ -228,6 +228,10 @@ export function App() {
             />
             <Profile
               account={state.identity.account}
+              leaveOffice={async () => {
+                await api.leaveOffice(state.identity!.csrf_token);
+                setState({ page: 'signin', notice: 'You left the office.' });
+              }}
               saveName={async (name) => {
                 const account = await api.saveProfile(
                   state.identity!.csrf_token,
@@ -256,6 +260,10 @@ export function App() {
           state.identity.account.is_administrator ? (
             <Colleagues
               load={api.colleagues}
+              ownId={state.identity.account.id}
+              changeMembership={(id, action) =>
+                api.changeMembership(state.identity!.csrf_token, id, action)
+              }
               reset={async (id, email) => {
                 const result = await api.resetCredentials(
                   state.identity!.csrf_token,

@@ -18,6 +18,16 @@ def close_requests(db: Session, run: Run, now: datetime):
         run.ended_at = now
 
 
+def cancel_active_run(db: Session, run: Run, now: datetime, reason: str | None):
+    run.status = "cancelled"
+    run.cancelled_reason = reason
+    run.ended_at = now
+    run.revision += 1
+    job = db.scalar(select(RunCloseJob).where(RunCloseJob.run_id == run.id))
+    if job and job.completed_at is None:
+        job.completed_at = now
+
+
 def close_due_runs(db: Session, now: datetime, *, commit: bool = True) -> int:
     """Apply persisted closing work; safe to rerun after worker or host restarts."""
     db.scalar(select(Installation).where(Installation.id == 1).with_for_update())

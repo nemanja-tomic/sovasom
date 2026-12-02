@@ -72,3 +72,13 @@ export const DuplicateCorrection: StoryObj<typeof Colleagues> = {
     },
   },
 };
+
+export const MembershipManagement: StoryObj<typeof Colleagues> = {
+  args: {
+    load: async () => [{ ...person, membership_active: false }],
+    changeMembership: async (_id, action) => ({
+      ...person,
+      membership_active: action === 'restore',
+    }),
+  },
+};

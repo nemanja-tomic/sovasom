@@ -15,7 +15,7 @@ from office.notifications.delivery import enqueue_new_run
 from office.notifications.models import Delivery
 from office.requests.models import RequestLine, SubmittedRequest
 from office.runs.details import request_rows, retained_requests, shopping_list
-from office.runs.lifecycle import close_due_runs, close_requests
+from office.runs.lifecycle import cancel_active_run, close_due_runs, close_requests
 from office.runs.models import Run, RunCloseJob
 
 router = APIRouter(prefix="/api/office/runs")
@@ -309,13 +309,7 @@ def cancel_run(
     db: Annotated[Session, Depends(database)],
 ):
     run, now = require_run(db, request, actor, run_id, values.revision, allow_admin=True)
-    run.status = "cancelled"
-    run.cancelled_reason = values.reason
-    run.ended_at = now
-    run.revision += 1
-    job = close_job(db, run.id)
-    if job and job.completed_at is None:
-        job.completed_at = now
+    cancel_active_run(db, run, now, values.reason)
     db.commit()
     return serialize_run(run, db)
 

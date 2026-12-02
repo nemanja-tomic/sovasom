@@ -87,7 +87,7 @@ def locked_office_member(
     db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
     db.refresh(session)
     db.refresh(account)
-    membership = db.get(Membership, account.id)
+    membership = db.get(Membership, account.id, populate_existing=True)
     if session.revoked_at or session.expires_at <= request.app.state.now() or not account.enabled:
         raise HTTPException(401, "Please sign in again.")
     if not membership or not membership.active or account.temporary_password_expires_at:
@@ -256,7 +256,7 @@ class DisplayName(BaseModel):
 @router.post("/account/profile")
 def edit_profile(
     values: DisplayName,
-    account: Account = Depends(office_member),
+    account: Account = Depends(locked_office_member),
     db: Session = Depends(database),
 ):
     name = values.display_name.strip()
@@ -276,7 +276,7 @@ def change_password(
     values: PasswordChange,
     request: Request,
     response: Response,
-    account: Account = Depends(office_member),
+    account: Account = Depends(locked_office_member),
     session: LoginSession = Depends(current_session),
     db: Session = Depends(database),
 ):

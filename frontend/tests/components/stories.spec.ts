@@ -309,3 +309,53 @@ for (const story of [
     });
   });
 }
+
+test('membership management restores ordinary access and confirms removal', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=office-colleagues--membership-management&viewMode=story',
+  );
+  await expect(page.getByText('Office access ended')).toBeVisible();
+  await expect(
+    page.getByLabel('Office administrator for Existing colleague'),
+  ).toHaveCount(0);
+  await page
+    .getByRole('button', {
+      name: 'Restore office access for Existing colleague',
+    })
+    .click();
+  await expect(
+    page.getByText(/Withdrawn requests stay withdrawn/),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm restoration' }).click();
+  await expect(page.getByRole('status')).toHaveText('Office access restored.');
+  await expect(
+    page.getByLabel('Office administrator for Existing colleague'),
+  ).not.toBeChecked();
+  await page
+    .getByRole('button', {
+      name: 'Remove office access for Existing colleague',
+    })
+    .click();
+  await expect(
+    page.getByText(/active run they are running will be cancelled/),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm removal' }).click();
+  await expect(page.getByText('Office access ended')).toBeVisible();
+});
+
+test('@visual office membership departure confirmation', async ({ page }) => {
+  await page.goto(
+    '/iframe.html?id=office-membershipaction--leave&viewMode=story',
+  );
+  await page.getByRole('button', { name: 'Leave office' }).click();
+  await expect(
+    page.getByText(/active run you are running will be cancelled/),
+  ).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page).toHaveScreenshot('office-membership-departure.png', {
+    fullPage: true,
+    animations: 'disabled',
+  });
+});

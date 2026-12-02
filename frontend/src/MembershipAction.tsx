@@ -1,0 +1,95 @@
+import { useState } from 'react';
+import { Button } from './design-system/Button';
+
+export function MembershipAction({
+  kind,
+  name,
+  disabled,
+  onConfirm,
+}: {
+  kind: 'leave' | 'remove' | 'restore';
+  name?: string;
+  disabled?: boolean;
+  onConfirm: () => Promise<void>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const label =
+    kind === 'leave'
+      ? 'Leave office'
+      : kind === 'remove'
+        ? `Remove office access for ${name}`
+        : `Restore office access for ${name}`;
+
+  async function confirm() {
+    setPending(true);
+    setError('');
+    try {
+      await onConfirm();
+      setConfirming(false);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'Could not update office access.',
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (!confirming)
+    return (
+      <Button
+        variant="secondary"
+        disabled={disabled}
+        onClick={() => setConfirming(true)}
+      >
+        {label}
+      </Button>
+    );
+
+  return (
+    <section className="stack" aria-label={label} aria-busy={pending}>
+      {kind === 'restore' ? (
+        <p>
+          {name} can sign in with the same account. They return as a member,
+          with no elevated permissions. Withdrawn requests stay withdrawn.
+        </p>
+      ) : (
+        <>
+          <p>
+            {kind === 'leave'
+              ? 'You will lose office access on every device.'
+              : `${name} will lose office access on every device.`}{' '}
+            The account and earlier history are kept.
+          </p>
+          <p>
+            Any active run {kind === 'leave' ? 'you are' : 'they are'} running
+            will be cancelled. A request on another run will be withdrawn while
+            it accepts requests and kept once Shopping starts.
+          </p>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <Button disabled={disabled || pending} onClick={confirm}>
+        {kind === 'leave'
+          ? 'Confirm leaving'
+          : kind === 'remove'
+            ? 'Confirm removal'
+            : 'Confirm restoration'}
+      </Button>
+      <Button
+        variant="secondary"
+        disabled={pending}
+        onClick={() => {
+          setError('');
+          setConfirming(false);
+        }}
+      >
+        Back
+      </Button>
+    </section>
+  );
+}

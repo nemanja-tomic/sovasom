@@ -2,7 +2,8 @@
 
 import secrets
 import uuid
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from email_validator import EmailNotValidError, validate_email
@@ -12,11 +13,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from office.accounts.credentials import lock_account, revoke_sessions, temporary_credentials
 from office.accounts.models import Account, Grant, Membership
 from office.accounts.profiles import account_profile
 from office.accounts.routes import database, locked_office_member, passwords
+from office.requests.models import SubmittedRequest, withdraw_request
+from office.runs.lifecycle import cancel_active_run, close_due_runs
+from office.runs.models import Run
 
 router = APIRouter(prefix="/api/office/colleagues")
+membership_router = APIRouter(prefix="/api/office/membership")
 
 
 def administrator(
@@ -71,13 +77,16 @@ def assign_permissions(account_id, permissions, db):
 def colleagues(
     actor: Annotated[Account, Depends(administrator)], db: Annotated[Session, Depends(database)]
 ):
-    accounts = db.scalars(
-        select(Account)
+    accounts = db.execute(
+        select(Account, Membership)
         .join(Membership)
-        .where(Membership.active)
+        .where(Account.enabled)
         .order_by(Account.display_name, Account.id)
     )
-    return [account_profile(account, db) for account in accounts]
+    return [
+        account_profile(account, db) | {"membership_active": membership.active}
+        for account, membership in accounts
+    ]
 
 
 @router.post("", status_code=201)
@@ -123,7 +132,15 @@ def permissions(
     membership = db.get(Membership, account_id)
     if not account or not membership or not membership.active:
         raise HTTPException(404, "Colleague not found.")
-    if values.is_administrator is False and db.get(Grant, (account_id, "administrator")):
+    if values.is_administrator is False:
+        protect_last_administrator(db, account_id)
+    assign_permissions(account_id, values, db)
+    db.commit()
+    return account_profile(account, db)
+
+
+def protect_last_administrator(db, account_id):
+    if db.get(Grant, (account_id, "administrator")):
         administrators = list(
             db.scalars(
                 select(Grant.account_id)
@@ -134,9 +151,74 @@ def permissions(
         )
         if len(administrators) <= 1:
             raise HTTPException(409, "Keep at least one office administrator.")
-    assign_permissions(account_id, values, db)
+
+
+def end_membership(db: Session, account_id: uuid.UUID, clock: Callable[[], datetime]):
+    # The caller holds the installation lock. The account lock also excludes
+    # login, so a concurrent login cannot create a session after revocation.
+    account = lock_account(db, account_id)
+    membership = db.get(Membership, account_id)
+    if not account or not account.enabled or not membership or not membership.active:
+        raise HTTPException(404, "Active office membership not found.")
+    protect_last_administrator(db, account_id)
+    now = clock()
+    close_due_runs(db, now, commit=False)
+    run = db.scalar(select(Run).where(Run.status.in_(("accepting", "shopping"))))
+    if run and run.runner_id == account_id:
+        cancel_active_run(db, run, now, "The runner's office membership ended.")
+    elif run and run.status == "accepting":
+        saved = db.scalar(
+            select(SubmittedRequest).where(
+                SubmittedRequest.run_id == run.id, SubmittedRequest.account_id == account_id
+            )
+        )
+        if saved:
+            withdraw_request(db, saved)
+    membership.active = False
+    assign_permissions(
+        account_id, Permissions(is_administrator=False, is_menu_maintainer=False), db
+    )
+    revoke_sessions(db, account_id, now)
     db.commit()
-    return account_profile(account, db)
+    return account_profile(account, db) | {"membership_active": False}
+
+
+@membership_router.post("/leave", status_code=204)
+def leave(
+    request: Request,
+    actor: Annotated[Account, Depends(locked_office_member)],
+    db: Annotated[Session, Depends(database)],
+):
+    end_membership(db, actor.id, request.app.state.now)
+
+
+@router.post("/{account_id}/remove")
+def remove(
+    account_id: uuid.UUID,
+    request: Request,
+    actor: Annotated[Account, Depends(administrator)],
+    db: Annotated[Session, Depends(database)],
+):
+    return end_membership(db, account_id, request.app.state.now)
+
+
+@router.post("/{account_id}/restore")
+def restore(
+    account_id: uuid.UUID,
+    actor: Annotated[Account, Depends(administrator)],
+    db: Annotated[Session, Depends(database)],
+):
+    account = lock_account(db, account_id)
+    membership = db.get(Membership, account_id)
+    if not account or not account.enabled or not membership:
+        raise HTTPException(404, "Colleague not found.")
+    if not membership.active:
+        assign_permissions(
+            account_id, Permissions(is_administrator=False, is_menu_maintainer=False), db
+        )
+        membership.active = True
+    db.commit()
+    return account_profile(account, db) | {"membership_active": True}
 
 
 class CredentialReset(BaseModel):
@@ -156,8 +238,6 @@ def reset_credentials(
     actor: Annotated[Account, Depends(administrator)],
     db: Annotated[Session, Depends(database)],
 ):
-    from office.accounts.credentials import lock_account, temporary_credentials
-
     account = lock_account(db, account_id)
     membership = db.get(Membership, account_id)
     if not account or not account.enabled or not membership or not membership.active:

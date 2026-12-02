@@ -243,3 +243,18 @@ def test_cancelled_run_suppresses_queued_delivery(office):
     attempts = []
     deliver_pending(sessions, now[0], lambda *args: attempts.append(args) or 201)
     assert attempts == []
+
+
+def test_membership_restoration_does_not_reactivate_queued_device_delivery(office):
+    from office.notifications.delivery import deliver_pending
+
+    runner, recipient, now, sessions = subscribed_office(office)
+    account_id = recipient.get("/api/auth/session").json()["account"]["id"]
+    assert post(runner, "/api/office/runs", {"duration_minutes": 15}).is_success
+    assert post(runner, f"/api/office/colleagues/{account_id}/remove", {}).is_success
+    assert post(runner, f"/api/office/colleagues/{account_id}/restore", {}).is_success
+    assert sign_in(recipient, "synthetic recipient password", "recipient@example.com").is_success
+
+    attempts = []
+    deliver_pending(sessions, now[0], lambda *args: attempts.append(args) or 201)
+    assert attempts == []

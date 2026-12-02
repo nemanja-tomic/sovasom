@@ -4,8 +4,17 @@ import uuid
 from decimal import Decimal
 
 from office.database import Base
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, Numeric, String, UniqueConstraint, Uuid
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    UniqueConstraint,
+    Uuid,
+    delete,
+)
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 
 class SubmittedRequest(Base):
@@ -36,3 +45,8 @@ class RequestLine(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     unavailable_quantity: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     note: Mapped[str] = mapped_column(String(500), default="")
+
+
+def withdraw_request(db: Session, saved: SubmittedRequest):
+    db.execute(delete(RequestLine).where(RequestLine.request_id == saved.id))
+    db.delete(saved)

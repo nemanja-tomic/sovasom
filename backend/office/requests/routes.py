@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from office.accounts.models import Account
 from office.accounts.routes import database, locked_office_member, office_member
 from office.menus.models import MenuItem
-from office.requests.models import RequestLine, SubmittedRequest
+from office.requests.models import RequestLine, SubmittedRequest, withdraw_request
 from office.runs.lifecycle import close_due_runs
 from office.runs.models import Run
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/api/office/runs")
@@ -213,6 +213,5 @@ def withdraw(
 ):
     require_open_run(db, run_id, request)
     saved = require_current_request(db, run_id, actor.id, request_id, revision)
-    db.execute(delete(RequestLine).where(RequestLine.request_id == saved.id))
-    db.delete(saved)
+    withdraw_request(db, saved)
     db.commit()

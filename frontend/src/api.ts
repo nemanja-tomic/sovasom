@@ -101,6 +101,7 @@ export type Account = {
   is_administrator: boolean;
   is_menu_maintainer: boolean;
 };
+export type Colleague = Account & { membership_active?: boolean };
 export type Permissions = Pick<
   Account,
   'is_administrator' | 'is_menu_maintainer'
@@ -271,7 +272,17 @@ export const api = {
       body: JSON.stringify({ email }),
     }),
   csrf: () => request<{ csrf_token: string }>('/auth/csrf'),
-  colleagues: () => request<Account[]>('/office/colleagues'),
+  colleagues: () => request<Colleague[]>('/office/colleagues'),
+  leaveOffice: (csrf: string) =>
+    request<void>('/office/membership/leave', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': csrf },
+    }),
+  changeMembership: (csrf: string, id: string, action: 'remove' | 'restore') =>
+    request<Colleague>(`/office/colleagues/${id}/${action}`, {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': csrf },
+    }),
   createColleague: (
     csrf: string,
     values: Permissions & { email: string; display_name: string },

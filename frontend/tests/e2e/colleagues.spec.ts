@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
-test('administrator hands off a credential and colleague sets a personal password', async ({
+test('administrator hands off a credential and manages office membership across devices', async ({
   page,
   browser,
 }) => {
+  test.setTimeout(90_000);
   const email = `colleague-${randomUUID()}@example.com`;
   await page.goto('/');
   await page.getByLabel('Email', { exact: true }).fill('colleague@example.com');
@@ -129,5 +130,189 @@ test('administrator hands off a credential and colleague sets a personal passwor
           .is_menu_maintainer,
     ),
   ).toBe(true);
-  await context.close();
+  const otherContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  let ownedRunId: string | undefined;
+  const activePath = new URL('/api/office/runs/active', page.url()).href;
+  async function trackActiveRun() {
+    const active = await page.request.get(activePath);
+    const run = (await active.json()) as { id: string };
+    ownedRunId = run.id;
+    return run.id;
+  }
+  try {
+    const otherDevice = await otherContext.newPage();
+    async function signInMember(device: typeof colleague) {
+      await device.getByLabel('Email', { exact: true }).fill(email);
+      await device
+        .getByLabel('Password', { exact: true })
+        .fill('personal synthetic browser password');
+      await device
+        .getByRole('button', { name: 'Sign in', exact: true })
+        .click();
+      await expect(
+        device.getByRole('heading', { name: 'Office runs', exact: true }),
+      ).toBeVisible();
+    }
+    await otherDevice.goto(page.url());
+    await signInMember(otherDevice);
+    await permissions
+      .getByRole('button', {
+        name: 'Remove office access for Browser colleague',
+      })
+      .click();
+    await permissions.getByRole('button', { name: 'Confirm removal' }).click();
+    await expect(permissions.getByText('Office access ended')).toBeVisible();
+    for (const device of [colleague, otherDevice]) {
+      await device.reload();
+      await expect(
+        device.getByRole('button', { name: 'Sign in', exact: true }),
+      ).toBeVisible();
+    }
+    await permissions
+      .getByRole('button', {
+        name: 'Restore office access for Browser colleague',
+      })
+      .click();
+    await permissions
+      .getByRole('button', { name: 'Confirm restoration' })
+      .click();
+    await expect(
+      permissions.getByLabel('Menu maintainer for Browser colleague'),
+    ).not.toBeChecked();
+    await signInMember(colleague);
+    await otherDevice.reload();
+    await expect(
+      otherDevice.getByRole('button', { name: 'Sign in', exact: true }),
+    ).toBeVisible();
+
+    const item = `Membership pastry ${randomUUID()}`;
+    await page.evaluate(async (name) => {
+      const identity = await (await fetch('/api/auth/session')).json();
+      const response = await fetch('/api/office/menus/bakery/items', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': identity.csrf_token,
+        },
+        body: JSON.stringify({ name, kind: 'other', price: '150' }),
+      });
+      if (!response.ok) throw new Error('Unable to create synthetic menu item');
+    }, item);
+    await page
+      .getByRole('button', { name: 'Announce a 15-minute run' })
+      .click();
+    const active = page.locator('.active-run');
+    await expect(active).toBeVisible();
+    await trackActiveRun();
+    const request = colleague.getByRole('region', { name: 'Your request' });
+    async function submitRequest() {
+      await request
+        .getByRole('combobox', { name: 'Item', exact: true })
+        .selectOption({ label: item });
+      await request.getByRole('button', { name: 'Add line' }).click();
+      await request.getByRole('button', { name: 'Submit request' }).click();
+      await expect(
+        request.getByText('Submitted request', { exact: true }),
+      ).toBeVisible();
+    }
+    async function removeAndRestore() {
+      await permissions
+        .getByRole('button', {
+          name: 'Remove office access for Browser colleague',
+        })
+        .click();
+      await permissions
+        .getByRole('button', { name: 'Confirm removal' })
+        .click();
+      await expect(permissions.getByText('Office access ended')).toBeVisible();
+      await colleague.reload();
+      await expect(
+        colleague.getByRole('button', { name: 'Sign in', exact: true }),
+      ).toBeVisible();
+      await permissions
+        .getByRole('button', {
+          name: 'Restore office access for Browser colleague',
+        })
+        .click();
+      await permissions
+        .getByRole('button', { name: 'Confirm restoration' })
+        .click();
+      await expect(
+        permissions.getByRole('button', {
+          name: 'Remove office access for Browser colleague',
+        }),
+      ).toBeVisible();
+      await signInMember(colleague);
+    }
+    await colleague.reload();
+    await submitRequest();
+    await removeAndRestore();
+    await expect(
+      request.getByRole('button', { name: 'Add line' }),
+    ).toBeVisible();
+    await expect(
+      request.getByText('Submitted request', { exact: true }),
+    ).toHaveCount(0);
+    await submitRequest();
+    await active.getByRole('button', { name: 'Close requests now' }).click();
+    const shopping = active.getByRole('region', { name: 'Shopping list' });
+    await expect(
+      shopping.getByText(`1 × ${item}`, { exact: false }),
+    ).toBeVisible();
+    await removeAndRestore();
+    await page.reload();
+    await expect(
+      shopping.getByText(`1 × ${item}`, { exact: false }),
+    ).toBeVisible();
+    await shopping
+      .getByRole('button', { name: 'Everything collected' })
+      .click();
+    await expect(
+      page.getByRole('heading', { name: 'No active run' }),
+    ).toBeVisible();
+
+    await colleague.reload();
+    await colleague
+      .getByRole('button', { name: 'Announce a 15-minute run' })
+      .click();
+    await expect(colleague.locator('.active-run')).toBeVisible();
+    const runnerRunId = await trackActiveRun();
+    await colleague.getByRole('button', { name: 'Leave office' }).click();
+    await expect(
+      colleague.getByText(/active run you are running will be cancelled/),
+    ).toBeVisible();
+    await colleague.getByRole('button', { name: 'Back' }).click();
+    await expect(
+      colleague.getByRole('heading', { name: 'Office runs', exact: true }),
+    ).toBeVisible();
+    await colleague.getByRole('button', { name: 'Leave office' }).click();
+    await colleague.getByRole('button', { name: 'Confirm leaving' }).click();
+    await expect(colleague.getByText('You left the office.')).toBeVisible();
+    await page.reload();
+    await expect(permissions.getByText('Office access ended')).toBeVisible();
+    await expect(
+      page
+        .getByRole('region', { name: 'Run history' })
+        .locator(`.terminal-run:has(a[href="?run=${runnerRunId}"])`)
+        .getByText("The runner's office membership ended.", { exact: false }),
+    ).toBeVisible();
+  } finally {
+    if (ownedRunId) {
+      await page.evaluate(async (id) => {
+        const run = await (await fetch('/api/office/runs/active')).json();
+        if (run?.id !== id) return;
+        const identity = await (await fetch('/api/auth/session')).json();
+        await fetch(`/api/office/runs/${id}/cancel`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': identity.csrf_token,
+          },
+          body: JSON.stringify({ revision: run.revision }),
+        });
+      }, ownedRunId);
+    }
+    await otherContext.close();
+    await context.close();
+  }
 });
