@@ -359,3 +359,16 @@ test('@visual office membership departure confirmation', async ({ page }) => {
     animations: 'disabled',
   });
 });
+
+test('profile keeps a pending departure from being submitted twice', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=office-profile--departure-pending&viewMode=story',
+  );
+  const profile = page.getByRole('region', { name: 'Your profile' });
+  await profile.getByRole('button', { name: 'Leave office' }).click();
+  const confirm = profile.getByRole('button', { name: 'Confirm leaving' });
+  await confirm.click();
+  await expect(confirm).toBeDisabled();
+});

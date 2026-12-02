@@ -162,12 +162,14 @@ test('administrator hands off a credential and manages office membership across 
       .click();
     await permissions.getByRole('button', { name: 'Confirm removal' }).click();
     await expect(permissions.getByText('Office access ended')).toBeVisible();
-    for (const device of [colleague, otherDevice]) {
-      await device.reload();
-      await expect(
-        device.getByRole('button', { name: 'Sign in', exact: true }),
-      ).toBeVisible();
-    }
+    await colleague.bringToFront();
+    await expect(
+      colleague.getByText('Your session ended. Please sign in again.'),
+    ).toBeVisible({ timeout: 12_000 });
+    await otherDevice.reload();
+    await expect(
+      otherDevice.getByRole('button', { name: 'Sign in', exact: true }),
+    ).toBeVisible();
     await permissions
       .getByRole('button', {
         name: 'Restore office access for Browser colleague',
@@ -257,12 +259,12 @@ test('administrator hands off a credential and manages office membership across 
     await active.getByRole('button', { name: 'Close requests now' }).click();
     const shopping = active.getByRole('region', { name: 'Shopping list' });
     await expect(
-      shopping.getByText(`1 × ${item}`, { exact: false }),
+      shopping.locator('summary').filter({ hasText: `1 × ${item}` }),
     ).toBeVisible();
     await removeAndRestore();
     await page.reload();
     await expect(
-      shopping.getByText(`1 × ${item}`, { exact: false }),
+      shopping.locator('summary').filter({ hasText: `1 × ${item}` }),
     ).toBeVisible();
     await shopping
       .getByRole('button', { name: 'Everything collected' })

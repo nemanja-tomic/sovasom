@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { Button } from './design-system/Button';
 
+const confirmationLabels = {
+  leave: 'Confirm leaving',
+  remove: 'Confirm removal',
+  restore: 'Confirm restoration',
+};
+
 export function MembershipAction({
   kind,
   name,
@@ -74,11 +80,7 @@ export function MembershipAction({
       )}
       {error && <p role="alert">{error}</p>}
       <Button disabled={disabled || pending} onClick={confirm}>
-        {kind === 'leave'
-          ? 'Confirm leaving'
-          : kind === 'remove'
-            ? 'Confirm removal'
-            : 'Confirm restoration'}
+        {confirmationLabels[kind]}
       </Button>
       <Button
         variant="secondary"

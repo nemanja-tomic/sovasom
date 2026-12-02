@@ -170,124 +170,129 @@ export function Colleagues({
         </Postcard>
       )}
       {loading && <p role="status">Loading colleagues…</p>}
-      {people.map((person) => (
-        <Postcard key={person.id} tone="lavender">
-          <div className="stack colleague-details">
-            <h3>{person.display_name}</h3>
-            <p>{person.email}</p>
-            {person.membership_active === false ? (
-              <p>Office access ended</p>
-            ) : (
-              <>
-                {reset && (
-                  <form
-                    className="stack"
-                    onSubmit={async (event) => {
-                      event.preventDefault();
-                      const email = String(
-                        new FormData(event.currentTarget).get('email'),
-                      );
-                      setPending(true);
-                      setError('');
+      {people.map((person) => {
+        const membershipAction =
+          person.membership_active === false ? 'restore' : 'remove';
+        return (
+          <Postcard key={person.id} tone="lavender">
+            <div className="stack colleague-details">
+              <h3>{person.display_name}</h3>
+              <p>{person.email}</p>
+              {membershipAction === 'restore' ? (
+                <p>Office access ended</p>
+              ) : (
+                <>
+                  {reset && (
+                    <form
+                      className="stack"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        const email = String(
+                          new FormData(event.currentTarget).get('email'),
+                        );
+                        setPending(true);
+                        setError('');
 
-                      try {
-                        const result = await reset(person.id, email);
-                        setHandoff(result);
-                        setPeople((rows) =>
-                          rows.map((row) =>
-                            row.id === result.colleague.id
-                              ? result.colleague
-                              : row,
-                          ),
-                        );
-                      } catch (error) {
-                        setError(
-                          error instanceof Error
-                            ? error.message
-                            : 'Could not reset credentials.',
-                        );
-                      } finally {
-                        setPending(false);
-                      }
-                    }}
-                  >
-                    <TextField
-                      label={`Login email for ${person.display_name}`}
-                      name="email"
-                      type="email"
-                      defaultValue={person.email}
-                      required
-                      maxLength={320}
+                        try {
+                          const result = await reset(person.id, email);
+                          setHandoff(result);
+                          setPeople((rows) =>
+                            rows.map((row) =>
+                              row.id === result.colleague.id
+                                ? result.colleague
+                                : row,
+                            ),
+                          );
+                        } catch (error) {
+                          setError(
+                            error instanceof Error
+                              ? error.message
+                              : 'Could not reset credentials.',
+                          );
+                        } finally {
+                          setPending(false);
+                        }
+                      }}
+                    >
+                      <TextField
+                        label={`Login email for ${person.display_name}`}
+                        name="email"
+                        type="email"
+                        defaultValue={person.email}
+                        required
+                        maxLength={320}
+                        disabled={pending || !!handoff}
+                      />
+                      <p>
+                        Reset ends every session and issues a once-shown 24-hour
+                        temporary password. Confirm identity outside the app
+                        before handoff.
+                      </p>
+                      <Button type="submit" disabled={pending || !!handoff}>
+                        Reset credentials for {person.display_name}
+                      </Button>
+                    </form>
+                  )}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={person.is_administrator}
                       disabled={pending || !!handoff}
-                    />
-                    <p>
-                      Reset ends every session and issues a once-shown 24-hour
-                      temporary password. Confirm identity outside the app
-                      before handoff.
-                    </p>
-                    <Button type="submit" disabled={pending || !!handoff}>
-                      Reset credentials for {person.display_name}
-                    </Button>
-                  </form>
-                )}
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={person.is_administrator}
-                    disabled={pending || !!handoff}
-                    onChange={(event) =>
-                      void update(person, {
-                        is_administrator: event.target.checked,
-                      })
+                      onChange={(event) =>
+                        void update(person, {
+                          is_administrator: event.target.checked,
+                        })
+                      }
+                    />{' '}
+                    Office administrator for {person.display_name}
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={person.is_menu_maintainer}
+                      disabled={pending || !!handoff}
+                      onChange={(event) =>
+                        void update(person, {
+                          is_menu_maintainer: event.target.checked,
+                        })
+                      }
+                    />{' '}
+                    Menu maintainer for {person.display_name}
+                  </label>
+                </>
+              )}
+              {changeMembership && person.id !== ownId && (
+                <MembershipAction
+                  key={membershipAction}
+                  kind={membershipAction}
+                  name={person.display_name}
+                  disabled={pending || !!handoff}
+                  onConfirm={async () => {
+                    setPending(true);
+                    setNotice('');
+                    try {
+                      const saved = await changeMembership(
+                        person.id,
+                        membershipAction,
+                      );
+                      setPeople((rows) =>
+                        rows.map((row) => (row.id === saved.id ? saved : row)),
+                      );
+                      setNotice(
+                        membershipAction === 'restore'
+                          ? 'Office access restored.'
+                          : 'Office access removed.',
+                      );
+                    } finally {
+                      setPending(false);
                     }
-                  />{' '}
-                  Office administrator for {person.display_name}
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={person.is_menu_maintainer}
-                    disabled={pending || !!handoff}
-                    onChange={(event) =>
-                      void update(person, {
-                        is_menu_maintainer: event.target.checked,
-                      })
-                    }
-                  />{' '}
-                  Menu maintainer for {person.display_name}
-                </label>
-              </>
-            )}
-            {changeMembership && person.id !== ownId && (
-              <MembershipAction
-                key={String(person.membership_active !== false)}
-                kind={person.membership_active === false ? 'restore' : 'remove'}
-                name={person.display_name}
-                disabled={pending || !!handoff}
-                onConfirm={async () => {
-                  const action =
-                    person.membership_active === false ? 'restore' : 'remove';
-                  setPending(true);
-                  setNotice('');
-                  try {
-                    const saved = await changeMembership(person.id, action);
-                    setPeople((rows) =>
-                      rows.map((row) => (row.id === saved.id ? saved : row)),
-                    );
-                    setNotice(
-                      action === 'restore'
-                        ? 'Office access restored.'
-                        : 'Office access removed.',
-                    );
-                  } finally {
-                    setPending(false);
-                  }
-                }}
-              />
-            )}
-          </div>
-        </Postcard>
-      ))}
+                  }}
+                />
+              )}
+            </div>
+          </Postcard>
+        );
+      })}
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import pytest
 from conftest import sign_in
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from test_colleagues import activate, mutate
 
 PASSWORD = "personal synthetic password"
@@ -39,6 +40,7 @@ def test_runner_departure_cancels_run_and_preserves_history(office):
     from test_requests import prepare
 
     admin, _, headers, item, _ = prepare(office)
+    _, _, sessions = office
     token = headers["X-CSRF-Token"]
     original = admin.get("/api/office/runs/active").json()
     assert mutate(
@@ -50,7 +52,9 @@ def test_runner_departure_cancels_run_and_preserves_history(office):
         },
     ).is_success
     runner_id = activate(admin, token, "runner@example.com")
-    with TestClient(admin.app, base_url="https://testserver") as runner:
+    with TestClient(
+        admin.app, base_url="https://testserver", raise_server_exceptions=False
+    ) as runner:
         runner_token = sign_in(runner, email="runner@example.com", password=PASSWORD).json()[
             "csrf_token"
         ]
@@ -67,6 +71,19 @@ def test_runner_departure_cancels_run_and_preserves_history(office):
             ).status_code
             == 201
         )
+        # Reject the membership write after the run cancellation has been staged.
+        with sessions.begin() as db:
+            db.execute(text("ALTER TABLE memberships ADD CONSTRAINT test_active CHECK (active)"))
+        try:
+            failed = mutate(runner, runner_token, "/api/office/membership/leave", {})
+            assert failed.status_code == 500
+            assert runner.get("/api/office/home").status_code == 200
+            still_active = admin.get("/api/office/runs/active").json()
+            assert (still_active["id"], still_active["status"]) == (run["id"], "accepting")
+        finally:
+            with sessions.begin() as db:
+                db.execute(text("ALTER TABLE memberships DROP CONSTRAINT test_active"))
+
         assert mutate(runner, runner_token, "/api/office/membership/leave", {}).status_code == 204
         assert runner.get("/api/office/runs/active").status_code == 401
 

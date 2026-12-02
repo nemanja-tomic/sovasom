@@ -33,3 +33,7 @@ export const ConnectionError: StoryObj<typeof Profile> = {
     },
   },
 };
+
+export const DeparturePending: StoryObj<typeof Profile> = {
+  args: { leaveOffice: () => new Promise(() => {}) },
+};
