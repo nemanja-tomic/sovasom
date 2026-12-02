@@ -64,9 +64,12 @@ also delete its login sessions, alongside its cascading notification preferences
 
 The baseline is original encrypted Web Push with a visible service-worker notification,
 including while the application is open. iPhone use requires a Home Screen app on
-iOS 16.4 or later. Installation identity and icons ship with the frontend. Minimum
-and current iOS delivery still require ticket 18's real-device acceptance; browser
-emulation cannot prove Apple delivery.
+iOS 16.4 or later. Installation identity and icons ship with the frontend. The
+operator selected current iOS only for release support on 2 December 2026;
+the capability floor above is not a tested support claim. Record the exact tested
+version and device using [release acceptance](release-acceptance.md). Real-device
+delivery still requires ticket 18 acceptance; browser emulation cannot prove Apple
+delivery.
 
 New-run work is committed with announcement and targets currently eligible devices
 except the runner. Preference changes do not enqueue historical events. Workers lease

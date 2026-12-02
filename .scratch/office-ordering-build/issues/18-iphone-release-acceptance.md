@@ -15,3 +15,27 @@ Parent: [Approved office-ordering specification](../../office-ordering/spec.md)
 ## Implementation and verification context
 
 Use the approved spec and its resolved decision provenance as authority. No product discovery is required. Use existing shared design-system and application test seams where available; add only the pieces this slice needs. All application behavior is server-authorized and PostgreSQL-backed; applicable tests use synthetic isolated data and never notify colleagues. Add component stories and focused units with behavior changes, and run the relevant full-stack Playwright workflows before completion. Record checks that cannot run. Operational slices record equivalent plan/smoke/recovery evidence on isolated resources. Do not alter the parent spec or resolved decision tickets as part of claiming/completing this ticket.
+
+## Acceptance preparation — 2 December 2026
+
+The operator authorized the live deployment for acceptance and selected current
+iOS only, superseding this ticket's older-baseline acceptance requirement for
+this release. Exact iOS version and operator readiness remain to be confirmed.
+The parent specification and resolved decisions are unchanged. The operator also
+explicitly accepted new-run notifications reaching colleagues and will inform
+them before testing; this supersedes the synthetic-recipient restriction for
+these authorized live trials. Use synthetic actors/disposable runs and preserve
+existing personal data. Device: iPhone 16 Pro; exact iOS version pending.
+
+The reusable [release acceptance matrix](../../../docs/release-acceptance.md)
+covers device setup, permission lifecycle, delivery states/expiry, event privacy,
+current-state navigation, multi-device eligibility loss and assembled operational
+and automated evidence. Actual records belong in ignored private custody.
+No device trial or live push is claimed by this preparation; checklist completion
+and release sign-off remain pending actual results.
+
+Local preparation checks: frontend types, lint, formatting and 38 unit tests
+passed; Ruff and public configuration validation passed. Full backend attempt:
+118 passed, 99 setup errors because TEST_DATABASE_URL was not configured. Docker
+socket access was denied. No Storybook, visual, integrated browser, device or
+operational check was newly executed in this preparation. No live event was sent.
