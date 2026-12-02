@@ -372,3 +372,54 @@ test('profile keeps a pending departure from being submitted twice', async ({
   await confirm.click();
   await expect(confirm).toBeDisabled();
 });
+
+for (const denied of [false, true]) {
+  test(`account deletion ${denied ? 'keeps the account on denial' : 'requires confirmation and removes the account'}`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/iframe.html?id=office-colleagues--account-deletion${denied ? '-denied' : ''}&viewMode=story`,
+    );
+    const start = page.getByRole('button', {
+      name: 'Delete account for Existing colleague',
+    });
+    const confirm = page.getByRole('button', {
+      name: 'Permanently delete account',
+    });
+    await expect(confirm).toHaveCount(0);
+    await start.click();
+    await expect(page.getByText(/Proceed only after confirming/)).toBeVisible();
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(confirm).toHaveCount(0);
+    await start.click();
+    await confirm.click();
+    if (denied) {
+      await expect(page.getByRole('alert')).toHaveText(
+        'Keep at least one office administrator.',
+      );
+      await expect(page.getByText('existing@example.com')).toBeVisible();
+    } else {
+      await expect(
+        page.getByText('Account permanently deleted.'),
+      ).toBeVisible();
+      await expect(page.getByText('existing@example.com')).toHaveCount(0);
+    }
+  });
+}
+
+test('@visual account deletion confirmation', async ({ page }) => {
+  await page.goto(
+    '/iframe.html?id=office-membershipaction--delete-account&viewMode=story',
+  );
+  await page
+    .getByRole('button', { name: 'Delete account for Example colleague' })
+    .click();
+  await expect(page.getByText(/Proceed only after confirming/)).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page).toHaveScreenshot(
+    'office-account-deletion-confirmation.png',
+    {
+      fullPage: true,
+    },
+  );
+});

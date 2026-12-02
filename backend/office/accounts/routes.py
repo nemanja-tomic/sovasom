@@ -62,9 +62,11 @@ def authenticated_member(
     db: Session = Depends(database),
 ) -> Account:
     membership = db.get(Membership, session.account_id)
+    account = db.get(Account, session.account_id, populate_existing=True)
+    if not account or not account.enabled:
+        raise HTTPException(401, "Please sign in again.")
     if not membership or not membership.active:
         raise HTTPException(403, "Your office access is no longer available.")
-    account = db.get(Account, session.account_id)
     check_temporary_expiry(account, request)
     return account
 
@@ -85,11 +87,13 @@ def locked_office_member(
 ):
     # Serialize permission-sensitive writes and recheck access after acquiring the lock.
     db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
-    db.refresh(session)
-    db.refresh(account)
-    membership = db.get(Membership, account.id, populate_existing=True)
-    if session.revoked_at or session.expires_at <= request.app.state.now() or not account.enabled:
+    session = db.get(LoginSession, session.token_hash, populate_existing=True)
+    if not session or session.revoked_at or session.expires_at <= request.app.state.now():
         raise HTTPException(401, "Please sign in again.")
+    account = db.get(Account, account.id, populate_existing=True)
+    if not account or not account.enabled:
+        raise HTTPException(401, "Please sign in again.")
+    membership = db.get(Membership, account.id, populate_existing=True)
     if not membership or not membership.active or account.temporary_password_expires_at:
         raise HTTPException(403, "Office access unavailable.")
     return account
@@ -115,7 +119,14 @@ def session_csrf(request: Request, response: Response, session: LoginSession, db
         # A cross-site top-level CSRF navigation can replace the Strict cookie
         # while omitting the session. Repair its binding on authenticated return.
         token = secrets.token_urlsafe(32)
-        session.csrf_hash = digest(token)
+        repaired = db.scalar(
+            update(LoginSession)
+            .where(LoginSession.token_hash == session.token_hash, LoginSession.revoked_at.is_(None))
+            .values(csrf_hash=digest(token))
+            .returning(LoginSession.token_hash)
+        )
+        if repaired is None:
+            raise HTTPException(401, "Please sign in again.")
         db.commit()
         remaining = int((session.expires_at - request.app.state.now()).total_seconds())
         cookie(response, CSRF_COOKIE, token, max(0, remaining))
@@ -158,8 +169,11 @@ def login(
     check_temporary_expiry(account, request)
     now = request.app.state.now()
     if old_token := request.cookies.get(SESSION_COOKIE):
-        if old_session := db.get(LoginSession, digest(old_token)):
-            old_session.revoked_at = now
+        db.execute(
+            update(LoginSession)
+            .where(LoginSession.token_hash == digest(old_token))
+            .values(revoked_at=now)
+        )
     token, csrf_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     db.add(
         LoginSession(
@@ -194,7 +208,11 @@ def logout(
     session: LoginSession = Depends(current_session),
     db: Session = Depends(database),
 ):
-    session.revoked_at = request.app.state.now()
+    db.execute(
+        update(LoginSession)
+        .where(LoginSession.token_hash == session.token_hash)
+        .values(revoked_at=request.app.state.now())
+    )
     db.commit()
     for name in [SESSION_COOKIE, CSRF_COOKIE]:
         cookie(response, name, "", 0)
@@ -225,6 +243,8 @@ def setup_password(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    if not account:
+        raise HTTPException(401, "Please sign in again.")
     db.refresh(session)
     if session.revoked_at or account.temporary_password_expires_at is None:
         raise HTTPException(401, "Please sign in again.")

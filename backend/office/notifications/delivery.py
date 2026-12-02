@@ -219,20 +219,22 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
                     db.commit()
                     continue
                 job.expires_at = run.closes_at
-            runner = db.get(Account, run.runner_id)
             payload = {
                 "title": "New office run",
-                "body": f"{runner.display_name}: {run.title}",
+                "body": run.title,
                 "run_id": str(run.id),
                 "closes_at": run.closes_at.isoformat(),
                 "tag": f"new-run-{run.id}",
                 "url": f"/?run={run.id}",
             }
-            if job.category == "closing_reminders":
+            if job.category == "new_runs":
+                runner = db.get(Account, run.runner_id)
+                payload["body"] = f"{runner.display_name}: {run.title}"
+            elif job.category == "closing_reminders":
                 payload.update(
                     title="Requests closing soon", body=run.title, tag=f"closing-reminder-{run.id}"
                 )
-            if job.category == "joined_updates":
+            elif job.category == "joined_updates":
                 titles = {
                     "deadline": "Closing deadline changed",
                     "closed": "Requests closed early",

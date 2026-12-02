@@ -56,5 +56,7 @@ class ClosingReminder(Base):
 
     __tablename__ = "closing_reminders"
     run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), primary_key=True)
-    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
     enqueued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

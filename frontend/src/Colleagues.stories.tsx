@@ -82,3 +82,16 @@ export const MembershipManagement: StoryObj<typeof Colleagues> = {
     }),
   },
 };
+
+export const AccountDeletion: StoryObj<typeof Colleagues> = {
+  args: { deleteAccount: async () => {} },
+};
+
+export const AccountDeletionDenied: StoryObj<typeof Colleagues> = {
+  args: {
+    load: async () => [{ ...person, is_administrator: true }],
+    deleteAccount: async () => {
+      throw new Error('Keep at least one office administrator.');
+    },
+  },
+};

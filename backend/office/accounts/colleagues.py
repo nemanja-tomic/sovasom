@@ -8,8 +8,8 @@ from typing import Annotated
 
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from pydantic import BaseModel, Field, StrictBool, field_validator
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,7 +17,7 @@ from office.accounts.credentials import lock_account, revoke_sessions, temporary
 from office.accounts.models import Account, Grant, Membership
 from office.accounts.profiles import account_profile
 from office.accounts.routes import database, locked_office_member, passwords
-from office.requests.models import SubmittedRequest, withdraw_request
+from office.requests.models import RequestLine, SubmittedRequest, withdraw_request
 from office.runs.lifecycle import cancel_active_run, close_due_runs
 from office.runs.models import Run
 
@@ -153,13 +153,23 @@ def protect_last_administrator(db, account_id):
             raise HTTPException(409, "Keep at least one office administrator.")
 
 
-def end_membership(db: Session, account_id: uuid.UUID, clock: Callable[[], datetime], actor_id):
+def end_membership(
+    db: Session, account_id: uuid.UUID, clock: Callable[[], datetime], actor_id: uuid.UUID
+):
     # The caller holds the installation lock. The account lock also excludes
     # login, so a concurrent login cannot create a session after revocation.
     account = lock_account(db, account_id)
     membership = db.get(Membership, account_id)
     if not account or not account.enabled or not membership or not membership.active:
         raise HTTPException(404, "Active office membership not found.")
+    apply_membership_removal(db, membership, clock, actor_id)
+    return account
+
+
+def apply_membership_removal(
+    db: Session, membership: Membership, clock: Callable[[], datetime], actor_id: uuid.UUID
+):
+    account_id = membership.account_id
     protect_last_administrator(db, account_id)
     now = clock()
     close_due_runs(db, now, commit=False)
@@ -179,8 +189,6 @@ def end_membership(db: Session, account_id: uuid.UUID, clock: Callable[[], datet
         account_id, Permissions(is_administrator=False, is_menu_maintainer=False), db
     )
     revoke_sessions(db, account_id, now)
-    db.commit()
-    return account_profile(account, db) | {"membership_active": False}
 
 
 @membership_router.post("/leave", status_code=204)
@@ -190,6 +198,7 @@ def leave(
     db: Annotated[Session, Depends(database)],
 ):
     end_membership(db, actor.id, request.app.state.now, actor.id)
+    db.commit()
 
 
 @router.post("/{account_id}/remove")
@@ -199,7 +208,52 @@ def remove(
     actor: Annotated[Account, Depends(administrator)],
     db: Annotated[Session, Depends(database)],
 ):
-    return end_membership(db, account_id, request.app.state.now, actor.id)
+    account = end_membership(db, account_id, request.app.state.now, actor.id)
+    db.commit()
+    return account_profile(account, db) | {"membership_active": False}
+
+
+class AccountDeletion(BaseModel):
+    request_confirmed: StrictBool
+
+
+@router.post("/{account_id}/delete", status_code=204)
+def delete_account(
+    account_id: uuid.UUID,
+    values: AccountDeletion,
+    request: Request,
+    actor: Annotated[Account, Depends(administrator)],
+    db: Annotated[Session, Depends(database)],
+):
+    if not values.request_confirmed:
+        raise HTTPException(422, "Confirm the account holder requested deletion.")
+    account = lock_account(db, account_id)
+    membership = db.get(Membership, account_id)
+    if not account or not account.enabled or not membership:
+        raise HTTPException(404, "Colleague not found.")
+    if membership.active:
+        apply_membership_removal(db, membership, request.app.state.now, actor.id)
+    db.execute(
+        update(Run)
+        .where(
+            Run.status == "shopping",
+            Run.id.in_(
+                select(SubmittedRequest.run_id).where(SubmittedRequest.account_id == account_id)
+            ),
+        )
+        .values(revision=Run.revision + 1)
+    )
+    db.execute(
+        update(RequestLine)
+        .where(
+            RequestLine.request_id.in_(
+                select(SubmittedRequest.id).where(SubmittedRequest.account_id == account_id)
+            )
+        )
+        .values(note="")
+    )
+    db.delete(account)
+    db.commit()
 
 
 @router.post("/{account_id}/restore")

@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest';
 import { RunsPanel, type RunActions } from './RunsPanel';
 import { ApiError, type OfficeRun } from './api';
 
-const run: OfficeRun = {
+const run = {
   id: 'run-1',
   runner_id: 'account-1',
   runner_name: 'Test colleague',
@@ -16,7 +16,7 @@ const run: OfficeRun = {
   cancelled_reason: null,
   revision: 1,
   ended_at: null,
-};
+} satisfies OfficeRun;
 
 function renderPanel(
   actions: Pick<RunActions, 'load' | 'announce' | 'cancel'> &

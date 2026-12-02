@@ -268,6 +268,15 @@ export function App() {
               changeMembership={(id, action) =>
                 api.changeMembership(state.identity!.csrf_token, id, action)
               }
+              deleteAccount={async (id) => {
+                await api.deleteAccount(state.identity!.csrf_token, id);
+                if (id === state.identity!.account.id) {
+                  setState({
+                    page: 'signin',
+                    notice: 'Account permanently deleted.',
+                  });
+                }
+              }}
               reset={async (id, email) => {
                 const result = await api.resetCredentials(
                   state.identity!.csrf_token,

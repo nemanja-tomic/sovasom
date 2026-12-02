@@ -53,11 +53,11 @@ class Cancellation(RunRevision):
 
 
 def serialize_run(run: Run, db: Session):
-    runner = db.get(Account, run.runner_id)
+    runner = db.get(Account, run.runner_id) if run.runner_id is not None else None
     return {
         "id": run.id,
-        "runner_id": run.runner_id,
-        "runner_name": runner.display_name if runner else "Office colleague",
+        "runner_id": runner.id if runner else None,
+        "runner_name": runner.display_name if runner else "Deleted colleague",
         "title": run.title,
         "status": run.status,
         "created_at": run.created_at.isoformat(),

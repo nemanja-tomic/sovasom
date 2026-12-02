@@ -22,7 +22,9 @@ class SubmittedRequest(Base):
     __table_args__ = (UniqueConstraint("run_id", "account_id"),)
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
-    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("accounts.id", ondelete="SET NULL")
+    )
     revision: Mapped[int] = mapped_column(Integer, server_default="1")
 
 

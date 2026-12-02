@@ -66,7 +66,7 @@ export type ShoppingGroup = RequestLineDetails & {
 export type RunHistoryCursor = { before_ended_at: string; before_id: string };
 export type OfficeRun = {
   id: string;
-  runner_id: string;
+  runner_id: string | null;
   runner_name: string;
   title: string;
   status: 'accepting' | 'shopping' | 'collected' | 'cancelled';
@@ -282,6 +282,12 @@ export const api = {
     request<Colleague>(`/office/colleagues/${id}/${action}`, {
       method: 'POST',
       headers: { 'X-CSRF-Token': csrf },
+    }),
+  deleteAccount: (csrf: string, id: string) =>
+    request<void>(`/office/colleagues/${id}/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ request_confirmed: true }),
     }),
   createColleague: (
     csrf: string,

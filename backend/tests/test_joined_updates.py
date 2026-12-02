@@ -169,3 +169,46 @@ def test_joined_update_rechecks_preferences_before_retry(office):
     now[0] += timedelta(seconds=30)
     deliver_pending(sessions, now[0], unavailable)
     assert len(sent) == 1
+
+
+def test_deleting_runner_sends_anonymous_cancellation_to_request_holder(office):
+    from conftest import sign_in
+    from fastapi.testclient import TestClient
+    from test_colleagues import activate
+
+    admin, recipient, now, sessions = subscribed_office(office)
+    email = "deleted-runner@example.com"
+    account_id = activate(admin, admin.cookies.get("__Host-office_csrf"), email)
+    item = post(
+        admin,
+        "/api/office/menus/bakery/items",
+        {"name": "Synthetic bread", "kind": "other", "price": "100.00"},
+    ).json()
+
+    with TestClient(admin.app, base_url="https://testserver") as runner:
+        assert sign_in(runner, email=email, password="personal synthetic password").is_success
+        run = post(runner, "/api/office/runs", {"duration_minutes": 15}).json()
+        assert (
+            post(
+                recipient,
+                f"/api/office/runs/{run['id']}/request",
+                {"lines": [{"item_id": item["id"], "quantity": 1}]},
+            ).status_code
+            == 201
+        )
+        assert (
+            post(
+                admin, f"/api/office/colleagues/{account_id}/delete", {"request_confirmed": True}
+            ).status_code
+            == 204
+        )
+        assert runner.get("/api/office/runs/active").status_code == 401
+
+    sent = []
+    deliver_pending(sessions, now[0], lambda sub, payload, ttl: sent.append(payload) or 201)
+    assert len(sent) == 1
+    assert sent[0]["title"] == "Run cancelled"
+    assert sent[0]["body"] == run["title"]
+    cancelled = recipient.get(f"/api/office/runs/{run['id']}").json()["run"]
+    assert cancelled["runner_id"] is None
+    assert cancelled["runner_name"] == "Deleted colleague"

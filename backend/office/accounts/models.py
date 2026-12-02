@@ -23,7 +23,9 @@ class Account(Base):
 class Membership(Base):
     __tablename__ = "memberships"
 
-    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -32,7 +34,7 @@ class Grant(Base):
     __table_args__ = (CheckConstraint("role IN ('administrator', 'menu_maintainer')"),)
 
     account_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("memberships.account_id"), primary_key=True
+        ForeignKey("memberships.account_id", ondelete="CASCADE"), primary_key=True
     )
     role: Mapped[str] = mapped_column(String(32), primary_key=True)
 
@@ -48,7 +50,9 @@ class LoginSession(Base):
     __tablename__ = "login_sessions"
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
-    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), index=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
     csrf_hash: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

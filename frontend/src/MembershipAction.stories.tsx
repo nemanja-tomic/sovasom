@@ -34,3 +34,7 @@ export const LastAdministrator: StoryObj<typeof MembershipAction> = {
     },
   },
 };
+
+export const DeleteAccount: StoryObj<typeof MembershipAction> = {
+  args: { kind: 'delete', name: 'Example colleague' },
+};

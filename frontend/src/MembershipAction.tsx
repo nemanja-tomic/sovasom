@@ -5,6 +5,7 @@ const confirmationLabels = {
   leave: 'Confirm leaving',
   remove: 'Confirm removal',
   restore: 'Confirm restoration',
+  delete: 'Permanently delete account',
 };
 
 export function MembershipAction({
@@ -13,7 +14,7 @@ export function MembershipAction({
   disabled,
   onConfirm,
 }: {
-  kind: 'leave' | 'remove' | 'restore';
+  kind: 'leave' | 'remove' | 'restore' | 'delete';
   name?: string;
   disabled?: boolean;
   onConfirm: () => Promise<void>;
@@ -26,7 +27,9 @@ export function MembershipAction({
       ? 'Leave office'
       : kind === 'remove'
         ? `Remove office access for ${name}`
-        : `Restore office access for ${name}`;
+        : kind === 'restore'
+          ? `Restore office access for ${name}`
+          : `Delete account for ${name}`;
 
   async function confirm() {
     setPending(true);
@@ -38,7 +41,9 @@ export function MembershipAction({
       setError(
         error instanceof Error
           ? error.message
-          : 'Could not update office access.',
+          : kind === 'delete'
+            ? 'Could not delete the account.'
+            : 'Could not update office access.',
       );
     } finally {
       setPending(false);
@@ -58,7 +63,22 @@ export function MembershipAction({
 
   return (
     <section className="stack" aria-label={label} aria-busy={pending}>
-      {kind === 'restore' ? (
+      {kind === 'delete' ? (
+        <>
+          <p>
+            Proceed only after confirming that {name} requested account
+            deletion. This permanently erases their email, display name,
+            credentials, and notification settings and signs them out on every
+            device. Shared history will show Deleted colleague and their request
+            notes will be erased.
+          </p>
+          <p>
+            Any active run they are running will be cancelled. A request on
+            another run will be withdrawn while it accepts requests and kept
+            once Shopping starts.
+          </p>
+        </>
+      ) : kind === 'restore' ? (
         <p>
           {name} can sign in with the same account. They return as a member,
           with no elevated permissions. Withdrawn requests stay withdrawn.

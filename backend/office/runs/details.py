@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from office.accounts.models import Account
 from office.requests.models import RequestLine, SubmittedRequest
@@ -6,8 +6,10 @@ from office.requests.models import RequestLine, SubmittedRequest
 
 def request_rows(db, run_id):
     return db.execute(
-        select(SubmittedRequest, Account.display_name, RequestLine)
-        .join(Account, Account.id == SubmittedRequest.account_id)
+        select(
+            SubmittedRequest, func.coalesce(Account.display_name, "Deleted colleague"), RequestLine
+        )
+        .outerjoin(Account, Account.id == SubmittedRequest.account_id)
         .join(RequestLine, RequestLine.request_id == SubmittedRequest.id)
         .where(SubmittedRequest.run_id == run_id)
         .order_by(Account.display_name, SubmittedRequest.id, RequestLine.position)

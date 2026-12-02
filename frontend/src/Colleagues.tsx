@@ -12,9 +12,11 @@ export function Colleagues({
   reset,
   ownId,
   changeMembership,
+  deleteAccount,
 }: {
   reset?: (id: string, email?: string) => Promise<Handoff>;
   ownId?: string;
+  deleteAccount?: (id: string) => Promise<void>;
   changeMembership?: (
     id: string,
     action: 'remove' | 'restore',
@@ -283,6 +285,26 @@ export function Colleagues({
                           ? 'Office access restored.'
                           : 'Office access removed.',
                       );
+                    } finally {
+                      setPending(false);
+                    }
+                  }}
+                />
+              )}
+              {deleteAccount && (
+                <MembershipAction
+                  kind="delete"
+                  name={person.display_name}
+                  disabled={pending || !!handoff}
+                  onConfirm={async () => {
+                    setPending(true);
+                    setNotice('');
+                    try {
+                      await deleteAccount(person.id);
+                      setPeople((rows) =>
+                        rows.filter((row) => row.id !== person.id),
+                      );
+                      setNotice('Account permanently deleted.');
                     } finally {
                       setPending(false);
                     }
