@@ -2,6 +2,11 @@
 
 This guidance supplements the root `AGENTS.md` for the frontend project and frontend-related configuration elsewhere in the repository.
 
+## Agent skills
+
+- Use `vercel-react-best-practices` (`.agents/skills/vercel-react-best-practices/SKILL.md`) when writing, reviewing, or refactoring React code.
+- Use `web-design-guidelines` (`.agents/skills/web-design-guidelines/SKILL.md`) when reviewing UI, UX, or accessibility.
+
 ## Development tools
 
 - Use Prettier for frontend formatting, ESLint for frontend linting, and a `check-types` script for TypeScript type checking.

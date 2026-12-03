@@ -2,6 +2,10 @@
 
 This guidance supplements the root `AGENTS.md` for the backend project, root Python configuration, and Python tooling elsewhere in the repository.
 
+## Agent skills
+
+Use `fastapi` (`.agents/skills/fastapi/SKILL.md`) when writing or reviewing FastAPI code.
+
 ## Development tools
 
 - Use uv for backend dependency management, Python installation, and virtual environment management. Run backend commands through `uv run` from the repository root, where `pyproject.toml` and `uv.lock` live.

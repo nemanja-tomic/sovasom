@@ -12,6 +12,15 @@ Paths in these instructions are relative to the repository root unless stated ot
 
 ## Agent skills
 
+### Terraform
+
+- Use `terraform-style-guide` (`.agents/skills/terraform-style-guide/SKILL.md`) when writing or reviewing Terraform configurations.
+- Use `terraform-test` (`.agents/skills/terraform-test/SKILL.md`) when writing, running, or troubleshooting Terraform tests.
+
+### Documentation reviews
+
+Use `writing-guidelines` (`.agents/skills/writing-guidelines/SKILL.md`) when reviewing documentation or prose.
+
 ### Issue tracker
 
 Track specs and issues as local Markdown under `.scratch/<feature-slug>/`. Before creating, reading, or updating tracked work, read `docs/agents/issue-tracker.md`.
