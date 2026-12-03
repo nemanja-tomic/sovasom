@@ -1,6 +1,14 @@
 # Project
 
-Monorepo with a FastAPI backend and a React single-page frontend built with Vite.
+An application for office colleagues to coordinate coffee and bakery runs, submit requests, and collect purchases using a shared shopping list. The monorepo contains a FastAPI backend and a React single-page frontend built with Vite.
+
+## Scoped guidance
+
+Paths in these instructions are relative to the repository root unless stated otherwise.
+
+- Before exploring or changing frontend code, dependencies, or tooling, read `frontend/AGENTS.md`. This includes frontend-related configuration outside `frontend/`.
+- Before exploring or changing backend code, dependencies, or Python tooling, read `backend/AGENTS.md`. This includes root-level `.python-version`, `pyproject.toml`, `uv.lock`, and Python scripts outside `backend/`.
+- For work spanning both projects, including shared CI and pre-commit configuration, read both files. Their guidance supplements this file.
 
 ## Agent skills
 
@@ -22,13 +30,10 @@ Use a single shared domain context across the monorepo. Before exploring or chan
 - Frontend: React single-page application built with Vite.
 - Database: PostgreSQL running in a Docker container.
 
-## Development tools
+## Commit checks
 
-- Use Prettier for frontend formatting, ESLint for frontend linting, and a `check-types` script for TypeScript type checking.
-- Configure the pre-commit hook to run all three checks and block the commit if any check fails. Prettier and ESLint may target staged frontend files; `check-types` must check the frontend project.
-- Run these checks before completing frontend work, even when no commit is being made.
-- Use uv for backend dependency management, Python installation, and virtual environment management. Run backend commands through `uv run`.
-- Use Ruff for backend static analysis and linting. Run `uv run ruff check` before completing backend work and in the pre-commit hook; failures must block the commit.
+- Keep the pre-commit hook enforcing the frontend formatting, linting, and type checks and the backend Ruff check specified in the scoped guidance. Any failure must block the commit.
+- Prettier and ESLint may target staged frontend files; `check-types` must check the frontend project.
 
 ## Branching strategy
 
@@ -53,23 +58,13 @@ This repository uses trunk-based development. Push release fixes directly to `ma
 ## Versions and dependencies
 
 - Use the latest stable Python release and the latest stable versions of tools and dependencies when setting up the projects or adding or upgrading dependencies. Verify current releases against official sources at that time.
-- Pin the exact Python version in `.python-version` and declare the supported Python version in `pyproject.toml`.
-- Pin all direct runtime and development dependencies to exact versions in both projects: use `==` in backend dependency declarations and exact versions without ranges in frontend package manifests.
-- Commit `uv.lock` and the frontend package manager's lockfile to pin transitive dependencies. Update manifests and lockfiles together, and use frozen lockfile installs in CI.
+- Update manifests and lockfiles together, and use frozen lockfile installs in CI. Project-specific pinning requirements are in the scoped guidance.
 - Pin development tools alongside other development dependencies; record exact versions for tools installed outside the project manifests in checked-in tool configuration.
-
-## Frontend design system
-
-Build the frontend from the project's design system. Reuse its components, tokens, and patterns; extend the design system when a reusable component is needed.
-
-Maintain Storybook stories for every frontend component, including its relevant states and variants.
 
 ## Testing
 
 - Always run the relevant tests before completing a piece of work. Fix failures caused by the changes and report the checks run, their results, and any checks that could not run with the reason.
-- For frontend work, run Storybook tests, unit tests, and visual regression tests covering the affected components and workflows.
-- For backend work, add or update unit tests and integration tests for new or changed code, and run the relevant suites. Cover business rules, validation, error cases, and database interactions where applicable.
-- Update tests and component stories alongside behavior changes. Review visual differences before accepting updated regression baselines.
+- Update tests alongside behavior changes. Project-specific test and component story requirements are in the scoped guidance.
 - Cover all user-facing workflows end-to-end with Playwright, exercising the frontend, backend, and database together. Maintain these tests alongside workflow changes; the build server runs end-to-end and other long-running tests, so local completion does not require running those suites.
 
 ## Browser verification
