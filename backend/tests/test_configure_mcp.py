@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from dotenv import set_key
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts/onboard.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/configure-mcp.py"
 
 
-def onboard(config, profile, **kwargs):
+def configure_mcp(config, profile, **kwargs):
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--env-file", str(config), "--zshrc", str(profile)],
         capture_output=True,
@@ -20,7 +20,7 @@ def onboard(config, profile, **kwargs):
     )
 
 
-def test_onboarding_preserves_shell_settings_and_safely_exports_literal_tokens(tmp_path):
+def test_mcp_setup_preserves_shell_settings_and_safely_exports_literal_tokens(tmp_path):
     config = tmp_path / ".env"
     profile = tmp_path / ".zshrc"
     sentinel = tmp_path / "must-not-exist"
@@ -32,7 +32,7 @@ def test_onboarding_preserves_shell_settings_and_safely_exports_literal_tokens(t
         set_key(config, key, value)
     original = "# Keep my settings\nexport EXISTING_SETTING=preserved"
     profile.write_text(original)
-    first = onboard(config, profile)
+    first = configure_mcp(config, profile)
     assert first.returncode == 0, first.stderr
     installed = profile.read_text()
     assert installed.startswith(original + "\n")
@@ -40,7 +40,7 @@ def test_onboarding_preserves_shell_settings_and_safely_exports_literal_tokens(t
     assert profile.stat().st_mode & 0o777 == 0o600
     assert config.stat().st_mode & 0o777 == 0o600
     assert all(value not in first.stdout + first.stderr for value in tokens.values())
-    second = onboard(config, profile)
+    second = configure_mcp(config, profile)
     assert second.returncode == 0, second.stderr
     assert profile.read_text() == installed
 
@@ -65,7 +65,7 @@ def test_onboarding_preserves_shell_settings_and_safely_exports_literal_tokens(t
     assert json.loads(result.stdout) == {**tokens, "EXISTING_SETTING": "preserved"}
     assert not sentinel.exists()
     set_key(config, "POSTMAN_API_KEY", "rotated-synthetic-token")
-    assert onboard(config, profile).returncode == 0
+    assert configure_mcp(config, profile).returncode == 0
     assert profile.read_text().count("export POSTMAN_API_KEY=") == 1
     assert tokens["POSTMAN_API_KEY"] not in profile.read_text()
     assert "rotated-synthetic-token" in profile.read_text()
@@ -79,14 +79,14 @@ def test_invalid_tokens_leave_profile_untouched(tmp_path, invalid):
     if invalid is not None:
         set_key(config, "POSTMAN_API_KEY", invalid)
     profile.write_text("# unchanged\n")
-    result = onboard(config, profile)
+    result = configure_mcp(config, profile)
     assert result.returncode == 1
     assert "POSTMAN_API_KEY" in result.stderr
     assert "synthetic-github" not in result.stdout + result.stderr
     assert profile.read_text() == "# unchanged\n"
 
 
-def test_onboarding_respects_zdotdir_and_preserves_symlink(tmp_path):
+def test_mcp_setup_respects_zdotdir_and_preserves_symlink(tmp_path):
     config = tmp_path / ".env"
     for key in ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY"):
         set_key(config, key, "synthetic-token")
@@ -121,7 +121,7 @@ def test_malformed_managed_blocks_are_not_overwritten(tmp_path, content):
     for key in ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY"):
         set_key(config, key, "synthetic-token")
     profile.write_text(content)
-    result = onboard(config, profile)
+    result = configure_mcp(config, profile)
     assert result.returncode == 1
     assert "malformed" in result.stderr
     assert profile.read_text() == content
@@ -129,6 +129,6 @@ def test_malformed_managed_blocks_are_not_overwritten(tmp_path, content):
 
 def test_missing_env_file_does_not_create_profile(tmp_path):
     profile = tmp_path / ".zshrc"
-    result = onboard(tmp_path / "missing", profile)
+    result = configure_mcp(tmp_path / "missing", profile)
     assert result.returncode == 1
     assert not profile.exists()
