@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { VisitDrafts } from './VisitDrafts';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -78,4 +80,61 @@ it('changes only the explicitly selected permission from a stale colleague view'
   expect(
     await screen.findByLabelText('Menu maintainer for New colleague'),
   ).toBeChecked();
+});
+
+it('keeps non-credential drafts scoped to creation and each colleague across navigation, and discards explicitly', async () => {
+  const user = userEvent.setup();
+  const other = {
+    ...person,
+    id: 'other',
+    display_name: 'Other colleague',
+    email: 'other@example.com',
+  };
+  const load = async () => [person, other];
+  function Visit() {
+    const [visible, setVisible] = useState(true);
+    return (
+      <VisitDrafts>
+        <button onClick={() => setVisible(!visible)}>Navigate</button>
+        {visible && (
+          <Colleagues
+            load={load}
+            create={vi.fn()}
+            save={vi.fn()}
+            reset={vi.fn()}
+          />
+        )}
+      </VisitDrafts>
+    );
+  }
+  render(<Visit />);
+  await user.type(screen.getByLabelText('Display name'), 'Draft colleague');
+  await user.clear(
+    await screen.findByLabelText('Login email for New colleague'),
+  );
+  await user.type(
+    screen.getByLabelText('Login email for New colleague'),
+    'correction@example.com',
+  );
+  await user.click(screen.getByRole('button', { name: 'Navigate' }));
+  await user.click(screen.getByRole('button', { name: 'Navigate' }));
+  expect(screen.getByLabelText('Display name')).toHaveValue('Draft colleague');
+  expect(
+    await screen.findByLabelText('Login email for New colleague'),
+  ).toHaveValue('correction@example.com');
+  expect(screen.getByLabelText('Login email for Other colleague')).toHaveValue(
+    'other@example.com',
+  );
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Discard email change for New colleague',
+    }),
+  );
+  expect(screen.getByLabelText('Login email for New colleague')).toHaveValue(
+    'new@example.com',
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Discard new colleague' }),
+  );
+  expect(screen.getByLabelText('Display name')).toHaveValue('');
 });

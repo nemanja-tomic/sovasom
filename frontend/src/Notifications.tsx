@@ -31,6 +31,8 @@ export function Notifications({
   const [status, setStatus] = useState<PushStatus>();
   const [device, setDevice] = useState<DeviceState>('unsupported');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loadRevision, setLoadRevision] = useState(0);
   const [pending, setPending] = useState(false);
   useEffect(() => {
     let active = true;
@@ -41,6 +43,7 @@ export function Notifications({
         if (active) {
           setStatus(value);
           setDevice(state);
+          setError('');
         }
       } catch {
         if (active) setError('Could not load notification settings.');
@@ -52,12 +55,14 @@ export function Notifications({
       active = false;
       window.removeEventListener('focus', refresh);
     };
-  }, [load, inspect]);
+  }, [load, inspect, loadRevision]);
   async function change(action: () => Promise<void>) {
     setPending(true);
     setError('');
+    setNotice('');
     try {
       await action();
+      setNotice('Notification settings saved.');
     } catch {
       setError(
         'Could not update notifications. Check browser settings and try again.',
@@ -157,7 +162,26 @@ export function Notifications({
         {status && !status.public_key && (
           <p>Device notifications are not configured yet.</p>
         )}
+        {!status && !error && (
+          <p role="status">Loading notification settings…</p>
+        )}
+        {pending ? (
+          <p role="status">Saving notification settings…</p>
+        ) : (
+          notice && <p role="status">{notice}</p>
+        )}
         {error && <p role="alert">{error}</p>}
+        {!status && error && (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setError('');
+              setLoadRevision((revision) => revision + 1);
+            }}
+          >
+            Retry notification settings
+          </Button>
+        )}
       </section>
     </Postcard>
   );

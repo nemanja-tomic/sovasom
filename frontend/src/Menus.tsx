@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useVisitDraft } from './drafts';
 import type { MenuItem, ShopMenu, ItemValues } from './api';
 import { Button } from './design-system/Button';
 import { Postcard } from './design-system/Postcard';
@@ -55,21 +56,27 @@ export function MenuItemForm({
   item,
   coffeeShop,
   pending,
+  draft,
+  onDraftChange,
+  readOnly = false,
   onSave,
   onCancel,
 }: {
   item?: MenuItem;
   coffeeShop: boolean;
   pending: boolean;
+  draft?: ItemValues;
+  onDraftChange?: (values: ItemValues) => void;
+  readOnly?: boolean;
   onSave: (values: ItemValues) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [kind, setKind] = useState(item?.kind || 'other');
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    await onSave({
-      name: String(data.get('name')).trim(),
+  const [kind, setKind] = useState(draft?.kind || item?.kind || 'other');
+  function values(form: HTMLFormElement): ItemValues {
+    const data = new FormData(form);
+    const kind = data.get('kind') === 'coffee' ? 'coffee' : 'other';
+    return {
+      name: String(data.get('name') ?? ''),
       kind,
       price: kind === 'other' ? String(data.get('price')) : null,
       blend_price: kind === 'coffee' ? String(data.get('blend_price')) : null,
@@ -77,16 +84,24 @@ export function MenuItemForm({
         kind === 'coffee' ? String(data.get('specialty_price')) : null,
       available: data.has('available'),
       retired: data.has('retired'),
-    });
+    };
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!readOnly) {
+      const current = values(event.currentTarget);
+      await onSave({ ...current, name: current.name.trim() });
+    }
   }
   return (
     <form
       className="stack menu-editor"
       onSubmit={submit}
+      onChange={(event) => onDraftChange?.(values(event.currentTarget))}
       aria-label={item ? `Edit ${item.name}` : 'New menu item'}
       aria-busy={pending}
     >
-      <fieldset className="stack" disabled={pending}>
+      <fieldset className="stack" disabled={pending || readOnly}>
         <legend>{item ? 'Edit menu item' : 'New menu item'}</legend>
         <TextField
           autoFocus
@@ -95,12 +110,13 @@ export function MenuItemForm({
           required
           maxLength={100}
           pattern=".*\S.*"
-          defaultValue={item?.name}
+          defaultValue={draft?.name ?? item?.name}
         />
         {coffeeShop && (
           <label>
             Item kind{' '}
             <select
+              name="kind"
               value={kind}
               onChange={(event) =>
                 setKind(event.target.value as 'coffee' | 'other')
@@ -131,7 +147,9 @@ export function MenuItemForm({
             step="0.01"
             required
             defaultValue={
-              item?.[key as 'price' | 'blend_price' | 'specialty_price'] || ''
+              draft?.[key as 'price' | 'blend_price' | 'specialty_price'] ??
+              item?.[key as 'price' | 'blend_price' | 'specialty_price'] ??
+              ''
             }
           />
         ))}
@@ -139,7 +157,7 @@ export function MenuItemForm({
           <input
             type="checkbox"
             name="available"
-            defaultChecked={item?.available ?? true}
+            defaultChecked={draft?.available ?? item?.available ?? true}
           />{' '}
           Available
         </label>
@@ -147,15 +165,17 @@ export function MenuItemForm({
           <input
             type="checkbox"
             name="retired"
-            defaultChecked={item?.retired ?? false}
+            defaultChecked={draft?.retired ?? item?.retired ?? false}
           />{' '}
           Retired
         </label>
       </fieldset>
       <div className="menu-actions">
-        <Button type="submit" disabled={pending}>
-          {pending ? 'Saving…' : 'Save item'}
-        </Button>
+        {!readOnly && (
+          <Button type="submit" disabled={pending}>
+            {pending ? 'Saving…' : 'Save item'}
+          </Button>
+        )}
         <Button
           type="button"
           variant="secondary"
@@ -187,9 +207,13 @@ export function Menus({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
-  const [editing, setEditing] = useState<{ shop: string; item?: MenuItem }>();
+  const [editing, setEditing] = useVisitDraft<{
+    shop: string;
+    item?: MenuItem;
+    values?: ItemValues;
+  }>('menu-editor');
   useEffect(() => {
-    if (pending || editing) return;
+    if (pending || (editing && !loading)) return;
     let live = true;
     let refreshing = false;
     async function refresh() {
@@ -224,7 +248,7 @@ export function Menus({
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, [load, pending, editing]);
+  }, [load, pending, editing, loading]);
   async function perform(action: () => Promise<void>) {
     setPending(true);
     setError('');
@@ -261,6 +285,12 @@ export function Menus({
           Refresh menus
         </Button>
       </div>
+      {editing && !save && (
+        <p role="status" className="alert">
+          Your menu-maintainer permission changed. Your unfinished menu edit is
+          available to read or discard, but cannot be saved.
+        </p>
+      )}
       {loading && <p role="status">Loading menus…</p>}
       {error && (
         <p role="alert" className="alert">
@@ -325,15 +355,19 @@ export function Menus({
                 </MenuItemCard>
               ))}
           </div>
-          {save && editing?.shop === shop.id && (
+          {editing?.shop === shop.id && (
             <MenuItemForm
               key={editing.item?.id || shop.id}
               item={editing.item}
+              draft={editing.values}
+              readOnly={!save}
+              onDraftChange={(values) => setEditing({ ...editing, values })}
               coffeeShop={shop.id === 'coffee'}
               pending={pending}
               onCancel={() => setEditing(undefined)}
               onSave={(values) =>
                 perform(async () => {
+                  if (!save) return;
                   const saved = await save(shop.id, editing.item?.id, values);
                   setMenus((rows) =>
                     rows.map((row) =>

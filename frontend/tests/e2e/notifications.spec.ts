@@ -97,6 +97,8 @@ test('account categories, subscription ownership, audience and session revocatio
     expect(
       (await api(page, '/notifications/device', subscription, 'PUT')).status,
     ).toBe(409);
+    await other.getByRole('link', { name: 'Account', exact: true }).click();
+    await expect(other).toHaveURL(/\/account$/);
     await other.getByLabel('New runs', { exact: true }).uncheck();
     await expect
       .poll(
@@ -106,6 +108,7 @@ test('account categories, subscription ownership, audience and session revocatio
       )
       .toBe(false);
     await other.reload();
+    await expect(other).toHaveURL(/\/account$/);
     await expect(
       other.getByLabel('New runs', { exact: true }),
     ).not.toBeChecked();
@@ -235,6 +238,15 @@ test('account categories, subscription ownership, audience and session revocatio
       )
       .toBe(2);
     await other.goto(`/?run=${run!.id}`);
+    await expect(
+      other.getByRole('region', { name: 'Run details' }),
+    ).toBeVisible();
+    await expect(
+      other.getByRole('heading', { name: 'Your request', exact: true }),
+    ).toBeVisible();
+    await expect(
+      other.getByRole('link', { name: 'Run history', exact: true }),
+    ).toHaveCount(0);
     await expect(
       other.getByText('Collected', { exact: true }).first(),
     ).toBeVisible();

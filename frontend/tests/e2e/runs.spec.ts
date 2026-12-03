@@ -53,6 +53,8 @@ test('a colleague announces, shares, cancels and replaces the office run', async
   await expect(
     page.getByRole('heading', { name: 'No active run' }),
   ).toBeVisible();
+  await page.getByRole('link', { name: 'Announce a run', exact: true }).click();
+  await expect(page).toHaveURL(/\/runs\/announce$/);
   await expect(page.getByRole('button', { name: '15 min' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -66,7 +68,9 @@ test('a colleague announces, shares, cancels and replaces the office run', async
   );
   const title = await active.locator('#active-run-title').innerText();
   await expect(active.getByText('Runner: Test colleague')).toBeVisible();
-  await expect(active.getByText(/\d{2}:\d{2}/)).toBeVisible();
+  await expect(active.locator('.run-deadline strong').first()).toHaveText(
+    /\d{2}:\d{2}/,
+  );
   await expect(
     page.getByText('Your run is on. The request window has started.', {
       exact: true,
@@ -88,14 +92,25 @@ test('a colleague announces, shares, cancels and replaces the office run', async
   await page.getByRole('button', { name: 'Cancel this run' }).click();
   await expect(page.getByText('Cancel this run?')).toBeVisible();
   await page.getByLabel('Optional reason').fill('Plans changed');
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
+  await page.getByRole('link', { name: 'Office runs', exact: true }).click();
+  await expect(page.getByLabel('Optional reason')).toHaveValue('Plans changed');
   await page.getByRole('button', { name: 'Confirm cancellation' }).click();
+  await expect(page).toHaveURL(/\/runs\/[^/]+$/);
   await expect(
-    page.getByRole('heading', { name: 'No active run' }),
+    page
+      .getByRole('region', { name: 'Run details' })
+      .getByText('Cancelled', { exact: true }),
   ).toBeVisible();
   await page.reload();
+  await page
+    .getByRole('region', { name: 'Run details' })
+    .getByRole('link', { name: 'Office runs' })
+    .click();
   await expect(
     page.getByRole('heading', { name: 'No active run' }),
   ).toBeVisible();
+  await page.goto('/runs/announce');
   await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
   await expect(page.locator('.active-run')).toBeVisible();
 });
@@ -104,11 +119,12 @@ test('custom run duration rejects out-of-range and fractional minutes', async ({
   page,
 }) => {
   await signIn(page);
+  await page.goto('/runs/announce');
   const custom = page.getByLabel('Custom minutes (1–180)');
   await custom.fill('2.5');
-  await expect(page.getByRole('alert')).toContainText(
-    'whole number from 1 to 180',
-  );
+  await expect(
+    page.getByText('Enter a whole number from 1 to 180.'),
+  ).toContainText('whole number from 1 to 180');
   await expect(page.getByRole('button', { name: /Announce a/ })).toBeDisabled();
   await custom.fill('180');
   await expect(
@@ -125,6 +141,7 @@ test('an unused run expires and the office can announce the next run', async ({
     'Exercise the one-minute worker expiry once in Chromium.',
   );
   await signIn(page);
+  await page.goto('/runs/announce');
   await page.getByLabel('Custom minutes (1–180)').fill('1');
   await page.getByRole('button', { name: 'Announce a 1-minute run' }).click();
   await expect(page.locator('.active-run')).toBeVisible();
@@ -150,6 +167,7 @@ test('an unused run expires and the office can announce the next run', async ({
   await expect(
     page.getByRole('heading', { name: 'No active run' }),
   ).toBeVisible();
+  await page.goto('/runs/announce');
   await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
   await expect(page.locator('.active-run')).toBeVisible();
 });
@@ -191,8 +209,10 @@ test('runner changes the deadline, shops by contribution and releases the slot',
     { coffee, bakery },
   );
 
+  await page.goto('/runs/announce');
   await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
   const active = page.locator('.active-run');
+  await expect(active).toBeVisible();
   const runId = await page.evaluate(async () => {
     const response = await fetch('/api/office/runs/active');
     return ((await response.json()) as { id: string }).id;
@@ -200,6 +220,11 @@ test('runner changes the deadline, shops by contribution and releases the slot',
   for (const minutes of ['40', '5']) {
     await active.getByRole('button', { name: 'Change closing time' }).click();
     await active.getByLabel('Minutes from now (1–180)').fill(minutes);
+    await page.getByRole('link', { name: 'Menus', exact: true }).click();
+    await page.getByRole('link', { name: 'Office runs', exact: true }).click();
+    await expect(active.getByLabel('Minutes from now (1–180)')).toHaveValue(
+      minutes,
+    );
     await active.getByRole('button', { name: 'Save closing time' }).click();
     await expect(page.getByText('Closing time updated.')).toBeVisible();
     await expect(active.locator('.run-deadline')).toContainText(
@@ -207,7 +232,8 @@ test('runner changes the deadline, shops by contribution and releases the slot',
     );
   }
 
-  const request = active.getByRole('region', { name: 'Your request' });
+  await page.getByRole('link', { name: 'Choose items', exact: true }).click();
+  const request = page.getByRole('region', { name: 'Your request' });
   await request
     .getByRole('combobox', { name: 'Item', exact: true })
     .selectOption({ label: coffee });
@@ -224,7 +250,7 @@ test('runner changes the deadline, shops by contribution and releases the slot',
   ).toBeVisible();
 
   await active.getByRole('button', { name: 'Close requests now' }).click();
-  const list = active.getByRole('region', { name: 'Shopping list' });
+  const list = page.getByRole('region', { name: 'Shopping list' });
   await expect(
     list.getByRole('heading', { name: 'Coffee shop' }),
   ).toBeVisible();
@@ -235,6 +261,11 @@ test('runner changes the deadline, shops by contribution and releases the slot',
     name: `Unavailable quantity for ${coffee} requested by Test colleague`,
   });
   await unavailableInput.fill('1');
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
+  await page.getByRole('link', { name: 'Office runs', exact: true }).click();
+  await page.getByRole('link', { name: 'Runner’s list' }).click();
+  await list.getByText(`2 × ${coffee} · specialty`).click();
+  await expect(unavailableInput).toHaveValue('1');
   await list
     .getByRole('button', {
       name: `Save unavailable quantity for ${coffee} requested by Test colleague`,
@@ -242,11 +273,6 @@ test('runner changes the deadline, shops by contribution and releases the slot',
     .click();
   await expect(
     list.getByText('1 unavailable · 1 to collect').first(),
-  ).toBeVisible();
-  await expect(
-    active
-      .getByRole('region', { name: 'Your request' })
-      .getByText('1 unavailable of 2 requested'),
   ).toBeVisible();
   await expect(
     list.locator('summary').filter({ hasText: bakery }),
@@ -261,34 +287,23 @@ test('runner changes the deadline, shops by contribution and releases the slot',
   ).toBe(true);
 
   await list.getByRole('button', { name: 'Everything collected' }).click();
-  const completedRun = page
-    .getByRole('region', { name: 'Run history' })
-    .locator(`.terminal-run:has(a[href="?run=${runId}"])`);
+  const completedRun = page.getByRole('region', { name: 'Run details' });
   await expect(
     completedRun.getByText('Collected', { exact: true }),
   ).toBeVisible();
-  const link = await completedRun
-    .getByRole('link', { name: 'Link to this run' })
-    .getAttribute('href');
-  expect(link).toBeTruthy();
+  await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
+  await page.goto('/runs/announce');
   await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  await expect(active).toBeVisible();
+  await page.goto(`/runs/${runId}`);
   await expect(
-    active.getByText('Accepting requests', { exact: false }),
-  ).toBeVisible();
-  await page.goto(link!);
-  const linkedRun = page
-    .getByRole('region', { name: 'Run history' })
-    .locator(`.terminal-run:has(a[href="?run=${runId}"])`);
-  await expect(linkedRun.getByText('Collected', { exact: true })).toBeVisible();
-  await linkedRun.getByText('Test colleague’s request').click();
-  await expect(
-    linkedRun.getByRole('region', { name: 'Run outcome' }),
-  ).toContainText('1 collected · 1 unavailable');
-  await expect(
-    linkedRun.getByText(new RegExp(`2 × ${coffee}.*180.00 RSD each`)),
+    completedRun.getByText('Collected', { exact: true }),
   ).toBeVisible();
   await expect(
-    linkedRun.getByText('1 collected · 1 unavailable').last(),
+    completedRun.getByText(new RegExp(`2 × ${coffee}.*180.00 RSD each`)),
+  ).toBeVisible();
+  await expect(
+    completedRun.getByText('1 unavailable · 1 collected'),
   ).toBeVisible();
 });
 
@@ -324,7 +339,7 @@ test('run history paginates retained cancellations and opens their details', asy
     }
     return pageOneRunId;
   });
-  await page.reload();
+  await page.goto('/history');
   const history = page.getByRole('region', { name: 'Run history' });
   await expect(
     history.getByText('History page 11', { exact: true }),
@@ -339,13 +354,8 @@ test('run history paginates retained cancellations and opens their details', asy
   await expect(
     history.getByText('History page 1', { exact: true }),
   ).toBeVisible();
-  const cancelledRun = history.locator(
-    `.terminal-run:has(a[href="?run=${pageOneRunId}"])`,
-  );
-  await cancelledRun.getByRole('button', { name: 'Show details' }).click();
-  await expect(
-    cancelledRun.getByText('No requests were submitted.'),
-  ).toBeVisible();
+  await history.locator(`a[href="/runs/${pageOneRunId}"]`).click();
+  await expect(page.getByText('No requests were submitted.')).toBeVisible();
 });
 
 test('a colleague sees original quantities and unavailable outcomes after reload', async ({
@@ -413,12 +423,46 @@ test('a colleague sees original quantities and unavailable outcomes after reload
   ).toBeVisible();
   await signIn(member, setup.email, memberPassword);
 
+  await page.goto('/runs/announce');
   await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
   const title = await page.locator('#active-run-title').innerText();
   const runId = await page.evaluate(async () => {
     const response = await fetch('/api/office/runs/active');
     return ((await response.json()) as { id: string }).id;
   });
+  await page.evaluate(
+    async ({ runId, itemName }) => {
+      const identity = await (await fetch('/api/auth/session')).json();
+      const menus = await (await fetch('/api/office/menus')).json();
+      const item = menus
+        .flatMap(
+          (shop: { items: { id: string; name: string }[] }) => shop.items,
+        )
+        .find((row: { name: string }) => row.name === itemName);
+      const response = await fetch(`/api/office/runs/${runId}/request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': identity.csrf_token,
+        },
+        body: JSON.stringify({
+          lines: [
+            {
+              item_id: item.id,
+              quantity: 1,
+              coffee_choice: 'blend',
+              note: 'Private runner contribution',
+            },
+          ],
+        }),
+      });
+      if (!response.ok)
+        throw new Error('Unable to submit the runner privacy fixture');
+    },
+    { runId, itemName: setup.item },
+  );
+  await member.bringToFront();
+  await member.getByRole('link', { name: 'Choose items', exact: true }).click();
   const request = member.getByRole('region', { name: 'Your request' });
   await request
     .getByRole('combobox', { name: 'Item', exact: true })
@@ -475,43 +519,46 @@ test('a colleague sees original quantities and unavailable outcomes after reload
   });
 
   await list.getByRole('button', { name: 'Everything collected' }).click();
-  const completedRun = page
-    .getByRole('region', { name: 'Run history' })
-    .locator(`.terminal-run:has(a[href="?run=${runId}"])`);
+  const completedRun = page.getByRole('region', { name: 'Run details' });
   await expect(
     completedRun.getByRole('heading', { name: title, exact: true }),
-  ).toBeVisible({ timeout: 12_000 });
+  ).toBeVisible();
   await expect(
     completedRun.getByText('Collected', { exact: true }),
-  ).toBeVisible({
-    timeout: 12_000,
-  });
-  await member.reload();
-  const history = member.getByRole('region', { name: 'Run history' });
-  const memberCompletedRun = history.locator(
-    `.terminal-run:has(a[href="?run=${runId}"])`,
-  );
-  await expect(
-    memberCompletedRun.getByRole('heading', { name: title, exact: true }),
   ).toBeVisible();
-  await memberCompletedRun
-    .getByRole('button', { name: 'Show details' })
-    .click();
+  await member.goto(`/runs/${runId}`);
+  const memberCompletedRun = member.getByRole('region', {
+    name: 'Run details',
+  });
   await expect(
-    memberCompletedRun.getByRole('region', { name: 'Run outcome' }),
-  ).toContainText('1 collected · 2 unavailable');
-  await expect(
-    memberCompletedRun.getByRole('region', { name: 'Run outcome' }),
-  ).toContainText('0 collected · 1 unavailable');
-  await memberCompletedRun.getByText('Outcome member’s request').click();
+    memberCompletedRun.getByRole('heading', { name: 'Your request' }),
+  ).toBeVisible();
   await expect(
     memberCompletedRun.getByText(new RegExp(`3 × ${setup.item} · specialty`)),
   ).toBeVisible();
   await expect(
-    memberCompletedRun.getByText('0 collected · 1 unavailable').last(),
+    memberCompletedRun.getByText('1 unavailable · 0 collected'),
   ).toBeVisible();
   await expect(
-    memberCompletedRun.getByText('1 collected · 2 unavailable').last(),
+    memberCompletedRun.getByText('2 unavailable · 1 collected'),
+  ).toBeVisible();
+  await expect(
+    memberCompletedRun.getByText('Private runner contribution'),
+  ).toHaveCount(0);
+  await expect(
+    memberCompletedRun.getByRole('heading', {
+      name: 'Test colleague’s request',
+    }),
+  ).toHaveCount(0);
+  await expect(
+    completedRun.getByText('Private runner contribution'),
+  ).toBeVisible();
+  await expect(
+    member.getByRole('link', { name: 'Run history', exact: true }),
+  ).toHaveCount(0);
+  await member.goto('/history');
+  await expect(
+    member.getByText(/Only office administrators can browse Run history/),
   ).toBeVisible();
 });
 
@@ -568,9 +615,11 @@ test('an office administrator cancels another runner’s shopping run', async ({
     runner.getByText('Personal password saved. Please sign in.'),
   ).toBeVisible();
   await signIn(runner, memberInfo.email, password);
+  await runner.goto('/runs/announce');
   await runner
     .getByRole('button', { name: 'Announce a 15-minute run' })
     .click();
+  await runner.getByRole('link', { name: 'Choose items', exact: true }).click();
   const request = runner.getByRole('region', { name: 'Your request' });
   await request
     .getByRole('combobox', { name: 'Item', exact: true })
@@ -600,22 +649,20 @@ test('an office administrator cancels another runner’s shopping run', async ({
   await page.getByRole('button', { name: 'Confirm cancellation' }).click();
   await expect(page.getByText('Shop closed', { exact: true })).toBeVisible();
   await runner.reload();
-  const history = runner.getByRole('region', { name: 'Run history' });
-  const cancelledRun = history
-    .locator('.terminal-run')
-    .filter({ hasText: 'Shop closed' });
+  const cancelledRun = runner.getByRole('region', { name: 'Run details' });
   await expect(
     cancelledRun.getByText('Cancelled', { exact: true }),
-  ).toBeVisible({
-    timeout: 12_000,
-  });
-  await cancelledRun.getByRole('button', { name: 'Show details' }).click();
-  await cancelledRun.getByText('Sample runner’s request').click();
+  ).toBeVisible({ timeout: 12_000 });
   await expect(
-    cancelledRun
-      .locator('details[open]')
-      .getByText(new RegExp(memberInfo.item)),
+    cancelledRun.getByRole('heading', { name: 'Your request' }),
   ).toBeVisible();
+  await expect(
+    cancelledRun.getByText(new RegExp(memberInfo.item)),
+  ).toBeVisible();
+  await expect(
+    runner.getByRole('link', { name: 'Run history', exact: true }),
+  ).toHaveCount(0);
+  await page.goto('/runs/announce');
   await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
   await expect(page.locator('.active-run')).toBeVisible();
 });
@@ -646,7 +693,9 @@ test('an edited deadline automatically closes a populated run for shopping', asy
     if (!response.ok) throw new Error('Unable to create synthetic menu item');
     return (await response.json()).name as string;
   });
+  await page.goto('/runs/announce');
   await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  await page.getByRole('link', { name: 'Choose items', exact: true }).click();
   const request = page.getByRole('region', { name: 'Your request' });
   await request
     .getByRole('combobox', { name: 'Item', exact: true })
@@ -662,9 +711,14 @@ test('an edited deadline automatically closes a populated run for shopping', asy
   await page.getByRole('button', { name: 'Save closing time' }).click();
   await expect(page.getByText('Closing time updated.')).toBeVisible();
 
+  const shoppingLink = page.getByRole('link', { name: 'Runner’s list' });
+  await expect(shoppingLink).toBeVisible({ timeout: 75_000 });
+  await shoppingLink.click();
   const list = page.getByRole('region', { name: 'Shopping list' });
-  await expect(list).toBeVisible({ timeout: 75_000 });
-  await expect(list.getByText(`1 × ${item}`, { exact: true })).toBeVisible();
+  await expect(list).toBeVisible();
+  await expect(
+    list.locator('summary').filter({ hasText: `1 × ${item}` }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Close requests now' }),
   ).toHaveCount(0);
@@ -673,4 +727,33 @@ test('an edited deadline automatically closes a populated run for shopping', asy
   ).toHaveCount(0);
   await list.getByRole('button', { name: 'Everything collected' }).click();
   await expect(page.getByText('Collected', { exact: true })).toBeVisible();
+});
+
+test('direct announcement preserves visit choices and reconciles a competing run', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  await page.goto('/runs/announce');
+  await page.getByLabel('Custom minutes (1–180)').fill('23');
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
+  await page.goBack();
+  await expect(page.getByLabel('Custom minutes (1–180)')).toHaveValue('23');
+  secondContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const second = await secondContext.newPage();
+  await signIn(second);
+  await second.goto('/runs/announce');
+  await second
+    .getByRole('button', { name: 'Announce a 15-minute run' })
+    .click();
+  await expect(second).toHaveURL(/\/runs\?announced=[^/]+$/);
+  await page.getByRole('button', { name: 'Announce a 23-minute run' }).click();
+  await expect(
+    page.getByRole('link', { name: 'View the active run' }),
+  ).toBeVisible();
+  await expect(page.getByLabel('Custom minutes (1–180)')).toHaveValue('23');
+  await page.getByRole('link', { name: 'View the active run' }).click();
+  await expect(page.locator('.active-run')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.active-run')).toBeVisible();
 });

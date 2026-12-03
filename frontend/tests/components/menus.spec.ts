@@ -62,3 +62,26 @@ for (const story of ['browse', 'maintenance']) {
     ).toBe(true);
   });
 }
+
+test('navigation retains a menu draft until it is explicitly discarded', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=office-visit-drafts--menu-draft&viewMode=story',
+  );
+  await page
+    .getByRole('button', { name: 'Edit Flat white', exact: true })
+    .click();
+  await page.getByLabel('Item name').fill('Unfinished menu edit');
+  await page.getByRole('link', { name: 'Office runs', exact: true }).click();
+  await expect(page).toHaveURL(/\/runs$/);
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
+  await expect(page.getByLabel('Item name')).toHaveValue(
+    'Unfinished menu edit',
+  );
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Edit Flat white', exact: true })
+    .click();
+  await expect(page.getByLabel('Item name')).toHaveValue('Flat white');
+});

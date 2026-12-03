@@ -1,3 +1,9 @@
+import { AnnouncementScreen } from './AnnouncementScreen';
+import { ShoppingScreen } from './ShoppingScreen';
+import { RequestScreen } from './RequestScreen';
+import { RunHistory, RunDetails } from './RunScreens';
+import { useScreen } from './navigation';
+import { VisitDrafts } from './VisitDrafts';
 import { PushNotice } from './PushNotice';
 import { Notifications } from './Notifications';
 import { inspectPush, enablePush, disablePush } from './push';
@@ -21,9 +27,37 @@ type State = {
 };
 
 export function App() {
-  const [historyRevision, setHistoryRevision] = useState(0);
-  const [selfHandoff, setSelfHandoff] = useState<Handoff>();
+  const screen = useScreen();
+  const requestScreen = /^\/runs\/([^/?]+)\/request(\/edit)?$/.exec(
+    screen.split('?')[0],
+  );
+  const shoppingRun = /^\/runs\/([^/?]+)\/shopping$/.exec(
+    screen.split('?')[0],
+  )?.[1];
+  const selectedRun =
+    /^\/runs\/([^/?]+)$/.exec(screen.split('?')[0])?.[1] ??
+    new URLSearchParams(screen.split('?')[1]).get('run') ??
+    undefined;
+  const [credentialHandoff, setCredentialHandoff] = useState<Handoff>();
+  const [handoffOwnerId, setHandoffOwnerId] = useState<string>();
+  const [handoffEndsSession, setHandoffEndsSession] = useState(false);
   const [state, setState] = useState<State>({ page: 'loading' });
+  useEffect(() => {
+    if (!credentialHandoff) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [credentialHandoff]);
+  if (
+    credentialHandoff &&
+    state.page === 'home' &&
+    state.identity?.account.id !== handoffOwnerId
+  ) {
+    setCredentialHandoff(undefined);
+  }
   const csrfToken = state.identity?.csrf_token;
   const runActions = useMemo<RunActions>(
     () => ({
@@ -120,30 +154,33 @@ export function App() {
     setState({ page: 'signin' });
   }
 
-  if (selfHandoff)
-    return (
-      <main className="page">
-        <Postcard>
-          <div className="stack">
-            <h1>Private credential handoff</h1>
-            <p>
-              Your sessions have ended. Save this once-shown temporary password
-              privately before continuing. It expires in 24 hours and must be
-              replaced after signing in.
-            </p>
-            <p className="credential">{selfHandoff.temporary_password}</p>
-            <Button
-              onClick={() => {
-                setSelfHandoff(undefined);
-                setState({ page: 'signin' });
-              }}
-            >
-              I’ve saved it privately
-            </Button>
-          </div>
-        </Postcard>
-      </main>
-    );
+  const handoffScreen = credentialHandoff ? (
+    <main className="page">
+      <Postcard>
+        <div className="stack">
+          <h1>Private credential handoff</h1>
+          <p>
+            {handoffEndsSession
+              ? 'Your sessions have ended. '
+              : `Confirm ${credentialHandoff.colleague.display_name}’s identity outside the app before privately sharing this temporary password. `}
+            Save this once-shown temporary password privately before continuing.
+            It expires in 24 hours and must be replaced after signing in.
+          </p>
+          <p className="credential">{credentialHandoff.temporary_password}</p>
+          <Button
+            onClick={() => {
+              setCredentialHandoff(undefined);
+              if (handoffEndsSession) setState({ page: 'signin' });
+            }}
+          >
+            I’ve saved it privately
+          </Button>
+        </div>
+      </Postcard>
+    </main>
+  ) : null;
+  if (credentialHandoff && (handoffEndsSession || state.page !== 'home'))
+    return handoffScreen;
   if (state.page === 'signin')
     return (
       <SignIn
@@ -174,141 +211,187 @@ export function App() {
     );
   if (state.page === 'home' && state.identity)
     return (
-      <OfficeHome
-        account={state.identity.account}
-        runs={
-          <>
-            <PushNotice />
-            <RunsPanel
-              linkedRunId={
-                new URLSearchParams(window.location.search).get('run') ??
-                undefined
-              }
-              accountId={state.identity.account.id}
-              administrator={state.identity.account.is_administrator}
-              actions={runActions}
-              historyRevision={historyRevision}
-            />
-          </>
-        }
-        onSignOut={signOut}
-        notice={state.notice}
-        menus={
-          <Menus
-            load={api.menus}
-            save={
-              state.identity.account.is_menu_maintainer
-                ? (shop, id, values) =>
-                    api.saveMenuItem(
+      <VisitDrafts
+        key={state.identity.account.id}
+        administrator={state.identity.account.is_administrator}
+      >
+        {credentialHandoff ? (
+          handoffScreen
+        ) : (
+          <OfficeHome
+            account={state.identity.account}
+            notices={<PushNotice />}
+            history={
+              <RunHistory
+                administrator={state.identity.account.is_administrator}
+                load={api.runHistory}
+              />
+            }
+            runs={
+              <>
+                {screen.split('?')[0] === '/runs/announce' ? (
+                  <AnnouncementScreen
+                    load={runActions.load}
+                    announce={runActions.announce}
+                  />
+                ) : shoppingRun ? (
+                  <ShoppingScreen
+                    id={shoppingRun}
+                    accountId={state.identity.account.id}
+                    administrator={state.identity.account.is_administrator}
+                    actions={runActions}
+                  />
+                ) : requestScreen ? (
+                  <RequestScreen
+                    key={requestScreen[1]}
+                    id={requestScreen[1]}
+                    editing={!!requestScreen[2]}
+                    actions={runActions}
+                    onSaved={(notice) =>
+                      setState((previous) => ({ ...previous, notice }))
+                    }
+                  />
+                ) : selectedRun ? (
+                  <RunDetails
+                    id={selectedRun}
+                    administrator={state.identity.account.is_administrator}
+                    load={api.runDetail}
+                  />
+                ) : (
+                  <RunsPanel
+                    key={`${state.identity.account.id}:${state.identity.account.is_administrator}`}
+                    accountId={state.identity.account.id}
+                    administrator={state.identity.account.is_administrator}
+                    actions={runActions}
+                  />
+                )}
+              </>
+            }
+            onSignOut={signOut}
+            notice={state.notice}
+            menus={
+              <Menus
+                load={api.menus}
+                save={
+                  state.identity.account.is_menu_maintainer
+                    ? (shop, id, values) =>
+                        api.saveMenuItem(
+                          state.identity!.csrf_token,
+                          shop,
+                          id,
+                          values,
+                        )
+                    : undefined
+                }
+                reorder={
+                  state.identity.account.is_menu_maintainer
+                    ? (shop, ids) =>
+                        api.reorderMenu(state.identity!.csrf_token, shop, ids)
+                    : undefined
+                }
+              />
+            }
+            profile={
+              <>
+                <Notifications
+                  load={api.pushStatus}
+                  inspect={inspectPush}
+                  save={(values) =>
+                    api.pushPreferences(state.identity!.csrf_token, values)
+                  }
+                  enable={(key) =>
+                    enablePush(key, (value) =>
+                      api.pushRegister(state.identity!.csrf_token, value),
+                    )
+                  }
+                  disable={() =>
+                    disablePush(() =>
+                      api.pushRemove(state.identity!.csrf_token),
+                    )
+                  }
+                />
+                <Profile
+                  account={state.identity.account}
+                  leaveOffice={async () => {
+                    await api.leaveOffice(state.identity!.csrf_token);
+                    setState({
+                      page: 'signin',
+                      notice: 'You left the office.',
+                    });
+                  }}
+                  saveName={async (name) => {
+                    const account = await api.saveProfile(
                       state.identity!.csrf_token,
-                      shop,
+                      name,
+                    );
+                    setState((previous) => ({
+                      ...previous,
+                      identity: { ...state.identity!, account },
+                    }));
+                  }}
+                  changePassword={async (current, password) => {
+                    await api.changePassword(
+                      state.identity!.csrf_token,
+                      current,
+                      password,
+                    );
+                    setState({
+                      page: 'signin',
+                      notice: 'Password changed. Please sign in.',
+                    });
+                  }}
+                />
+              </>
+            }
+            colleagues={
+              state.identity.account.is_administrator ? (
+                <Colleagues
+                  load={api.colleagues}
+                  onHandoff={(result) => {
+                    setHandoffOwnerId(state.identity!.account.id);
+                    setHandoffEndsSession(
+                      result.colleague.id === state.identity!.account.id,
+                    );
+                    setCredentialHandoff(result);
+                  }}
+                  ownId={state.identity.account.id}
+                  changeMembership={(id, action) =>
+                    api.changeMembership(state.identity!.csrf_token, id, action)
+                  }
+                  deleteAccount={async (id) => {
+                    await api.deleteAccount(state.identity!.csrf_token, id);
+                    if (id === state.identity!.account.id) {
+                      setState({
+                        page: 'signin',
+                        notice: 'Account permanently deleted.',
+                      });
+                    }
+                  }}
+                  reset={(id, email) =>
+                    api.resetCredentials(state.identity!.csrf_token, id, email)
+                  }
+                  create={(values) =>
+                    api.createColleague(state.identity!.csrf_token, values)
+                  }
+                  save={async (id, values) => {
+                    const result = await api.permissions(
+                      state.identity!.csrf_token,
                       id,
                       values,
-                    )
-                : undefined
-            }
-            reorder={
-              state.identity.account.is_menu_maintainer
-                ? (shop, ids) =>
-                    api.reorderMenu(state.identity!.csrf_token, shop, ids)
-                : undefined
+                    );
+                    if (id === state.identity!.account.id)
+                      setState((previous) => ({
+                        ...previous,
+                        identity: { ...state.identity!, account: result },
+                      }));
+                    return result;
+                  }}
+                />
+              ) : undefined
             }
           />
-        }
-        profile={
-          <>
-            <Notifications
-              load={api.pushStatus}
-              inspect={inspectPush}
-              save={(values) =>
-                api.pushPreferences(state.identity!.csrf_token, values)
-              }
-              enable={(key) =>
-                enablePush(key, (value) =>
-                  api.pushRegister(state.identity!.csrf_token, value),
-                )
-              }
-              disable={() =>
-                disablePush(() => api.pushRemove(state.identity!.csrf_token))
-              }
-            />
-            <Profile
-              account={state.identity.account}
-              leaveOffice={async () => {
-                await api.leaveOffice(state.identity!.csrf_token);
-                setState({ page: 'signin', notice: 'You left the office.' });
-              }}
-              saveName={async (name) => {
-                const account = await api.saveProfile(
-                  state.identity!.csrf_token,
-                  name,
-                );
-                setState((previous) => ({
-                  ...previous,
-                  identity: { ...state.identity!, account },
-                }));
-              }}
-              changePassword={async (current, password) => {
-                await api.changePassword(
-                  state.identity!.csrf_token,
-                  current,
-                  password,
-                );
-                setState({
-                  page: 'signin',
-                  notice: 'Password changed. Please sign in.',
-                });
-              }}
-            />
-          </>
-        }
-        colleagues={
-          state.identity.account.is_administrator ? (
-            <Colleagues
-              load={api.colleagues}
-              ownId={state.identity.account.id}
-              changeMembership={(id, action) =>
-                api.changeMembership(state.identity!.csrf_token, id, action)
-              }
-              deleteAccount={async (id) => {
-                await api.deleteAccount(state.identity!.csrf_token, id);
-                setHistoryRevision((revision) => revision + 1);
-                if (id === state.identity!.account.id) {
-                  setState({
-                    page: 'signin',
-                    notice: 'Account permanently deleted.',
-                  });
-                }
-              }}
-              reset={async (id, email) => {
-                const result = await api.resetCredentials(
-                  state.identity!.csrf_token,
-                  id,
-                  email,
-                );
-                if (id === state.identity!.account.id) setSelfHandoff(result);
-                return result;
-              }}
-              create={(values) =>
-                api.createColleague(state.identity!.csrf_token, values)
-              }
-              save={async (id, values) => {
-                const result = await api.permissions(
-                  state.identity!.csrf_token,
-                  id,
-                  values,
-                );
-                if (id === state.identity!.account.id)
-                  setState((previous) => ({
-                    ...previous,
-                    identity: { ...state.identity!, account: result },
-                  }));
-                return result;
-              }}
-            />
-          ) : undefined
-        }
-      />
+        )}
+      </VisitDrafts>
     );
   if (state.page === 'denied')
     return (

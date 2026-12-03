@@ -8,17 +8,33 @@ test('maintained menus persist for members with independent coffee prices and de
   const suffix = randomUUID().slice(0, 8);
   const name = `Coffee ${suffix}`;
   const bread = `Bread ${suffix}`;
-  await page.goto('/');
+  await page.goto('/menus');
   await page.getByLabel('Email', { exact: true }).fill('colleague@example.com');
   await page
     .getByLabel('Password', { exact: true })
     .fill('synthetic password only');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(/\/menus$/);
+  await expect(
+    page.getByRole('link', { name: 'Menus', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
   await page.getByRole('button', { name: 'Add item to Coffee shop' }).click();
   await page.getByLabel('Item name').fill(name);
   await page.getByLabel('Item kind').selectOption('coffee');
   await page.getByLabel('Blend price (RSD)').fill('190');
   await page.getByLabel('Specialty price (RSD)').fill('240');
+  await page.getByRole('link', { name: 'Office runs', exact: true }).click();
+  await expect(page).toHaveURL(/\/runs$/);
+  await expect(page.getByLabel('Item name')).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/menus$/);
+  await expect(page.getByLabel('Item name')).toHaveValue(name);
+  await expect(page.getByLabel('Specialty price (RSD)')).toHaveValue('240');
+  await page.goForward();
+  await expect(
+    page.getByRole('heading', { name: 'Office runs', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
   await page.getByRole('button', { name: 'Save item', exact: true }).click();
   let card = page.getByRole('region', { name, exact: true });
   await expect(card.getByText('240.00 RSD')).toBeVisible();
@@ -53,7 +69,10 @@ test('maintained menus persist for members with independent coffee prices and de
   await expect(
     card.locator('xpath=preceding-sibling::*[1]'),
   ).toHaveAccessibleName(`Juice ${suffix}`);
-  await page.getByLabel('Display name', { exact: true }).fill('Menu browser');
+  await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
+  await page
+    .getByLabel('Display name', { exact: true })
+    .fill(`Menu browser ${suffix}`);
   const email = `menu-${suffix}@example.com`;
   await page.getByLabel('Login email', { exact: true }).fill(email);
   await page
@@ -63,7 +82,7 @@ test('maintained menus persist for members with independent coffee prices and de
   await page.getByRole('button', { name: 'I’ve saved it privately' }).click();
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const member = await context.newPage();
-  await member.goto(page.url());
+  await member.goto(new URL('/menus', page.url()).href);
   await member.getByLabel('Email', { exact: true }).fill(email);
   await member.getByLabel('Password', { exact: true }).fill(temporary);
   await member.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -98,6 +117,7 @@ test('maintained menus persist for members with independent coffee prices and de
       ).status;
     }),
   ).toBe(403);
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
   card = page.getByRole('region', { name, exact: true });
   await card.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
   await page.getByLabel('Available', { exact: true }).uncheck();
@@ -126,5 +146,51 @@ test('maintained menus persist for members with independent coffee prices and de
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+  await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
+  const maintainer = page.getByLabel(
+    `Menu maintainer for Menu browser ${suffix}`,
+    {
+      exact: true,
+    },
+  );
+  await maintainer.click();
+  await expect(maintainer).toBeChecked();
+  await member
+    .getByRole('button', { name: `Edit ${bread}`, exact: true })
+    .click({ timeout: 12000 });
+  await member.getByLabel('Item name').fill(`Unfinished ${bread}`);
+  await maintainer.click();
+  await expect(maintainer).not.toBeChecked();
+  await expect(
+    member.getByText(/Your menu-maintainer permission changed/),
+  ).toBeVisible({ timeout: 12000 });
+  await expect(member.getByLabel('Item name')).toHaveValue(
+    `Unfinished ${bread}`,
+  );
+  await expect(member.getByLabel('Item name')).toBeDisabled();
+  await expect(
+    member.getByRole('button', { name: 'Save item', exact: true }),
+  ).toHaveCount(0);
+  await member.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await maintainer.click();
+  await expect(maintainer).toBeChecked();
+  await member
+    .getByRole('button', { name: `Edit ${bread}`, exact: true })
+    .click({ timeout: 12000 });
+  await expect(member.getByLabel('Item name')).toHaveValue(bread);
+  await member.getByLabel('Item name').fill('Draft cleared by sign-out');
+  await member.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await member.getByLabel('Email', { exact: true }).fill(email);
+  await member
+    .getByLabel('Password', { exact: true })
+    .fill('synthetic menu member password');
+  await member.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(member).toHaveURL(/\/menus$/);
+  await expect(member.getByLabel('Item name')).toHaveCount(0);
+  await member
+    .getByRole('button', { name: `Edit ${bread}`, exact: true })
+    .click();
+  await expect(member.getByLabel('Item name')).toHaveValue(bread);
+  await member.getByRole('button', { name: 'Cancel', exact: true }).click();
   await context.close();
 });

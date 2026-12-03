@@ -325,6 +325,8 @@ def history(
     before_ended_at: Annotated[datetime | None, Query()] = None,
     before_id: Annotated[UUID | None, Query()] = None,
 ):
+    if db.get(Grant, (actor.id, "administrator")) is None:
+        raise HTTPException(403, "Only office administrators can browse run history.")
     if (before_ended_at is None) != (before_id is None):
         raise HTTPException(422, "Both history cursor fields are required.")
     query = select(Run).where(Run.status.in_(["collected", "cancelled"]), Run.ended_at.is_not(None))
@@ -357,16 +359,19 @@ def run_detail(
     if not run:
         db.commit()
         raise HTTPException(404, "This run could not be found.")
+    terminal = run.status in {"collected", "cancelled"}
+    administrator = db.get(Grant, (actor.id, "administrator")) is not None
+    rows = (
+        list(request_rows(db, run.id, account_id=None if administrator else actor.id))
+        if terminal
+        else []
+    )
     detail = {
         "run": serialize_run(run, db),
-        "shopping": (
-            shopping_list(request_rows(db, run.id))
-            if run.status in {"collected", "cancelled"}
-            else runner_shopping_list(db, run, actor)
-        ),
-        "requests": retained_requests(request_rows(db, run.id))
-        if run.status in {"collected", "cancelled"}
-        else None,
+        "shopping": shopping_list(rows)
+        if terminal and administrator
+        else (None if terminal else runner_shopping_list(db, run, actor)),
+        "requests": retained_requests(rows) if terminal else None,
     }
     db.commit()
     return detail

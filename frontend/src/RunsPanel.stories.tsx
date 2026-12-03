@@ -1,5 +1,7 @@
+import { AnnouncementScreen } from './AnnouncementScreen';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { ApiError } from './api';
+import { RunDetails, RunHistory } from './RunScreens';
 import { RunsPanel, type RunActions } from './RunsPanel';
 import type { OfficeRun, RunDetail } from './api';
 
@@ -177,6 +179,12 @@ export const Shopping: Story = {
   },
 };
 export const DurationValidation: Story = {
+  render: (args) => (
+    <AnnouncementScreen
+      load={args.actions.load}
+      announce={args.actions.announce}
+    />
+  ),
   play: async ({ canvas, userEvent }) => {
     await userEvent.type(
       await canvas.findByLabelText('Custom minutes (1–180)'),
@@ -193,6 +201,12 @@ export const CancellationConfirmation: Story = {
   },
 };
 export const AnnouncementPending: Story = {
+  render: (args) => (
+    <AnnouncementScreen
+      load={args.actions.load}
+      announce={args.actions.announce}
+    />
+  ),
   args: {
     ...meta.args,
     actions: { ...actions, announce: () => new Promise<OfficeRun>(() => {}) },
@@ -205,6 +219,12 @@ export const AnnouncementPending: Story = {
   },
 };
 export const AnnouncementError: Story = {
+  render: (args) => (
+    <AnnouncementScreen
+      load={args.actions.load}
+      announce={args.actions.announce}
+    />
+  ),
   args: {
     ...meta.args,
     actions: {
@@ -222,18 +242,14 @@ export const AnnouncementError: Story = {
   },
 };
 export const AnnouncementConflict: Story = {
-  render: (args) => {
+  render: () => {
     let active = false;
     return (
-      <RunsPanel
-        {...args}
-        actions={{
-          ...actions,
-          load: async () => (active ? run : null),
-          announce: async () => {
-            active = true;
-            throw new ApiError(409, 'Another run is active.');
-          },
+      <AnnouncementScreen
+        load={async () => (active ? run : null)}
+        announce={async () => {
+          active = true;
+          throw new ApiError(409, 'Another run is active.');
         }}
       />
     );
@@ -293,22 +309,6 @@ export const DeadlinePending: Story = {
   },
 };
 
-export const CollectionPending: Story = {
-  args: {
-    actions: {
-      ...actions,
-      load: async () => shopping,
-      collect: () => new Promise<OfficeRun>(() => {}),
-    },
-  },
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      await canvas.findByRole('button', { name: 'Everything collected' }),
-    );
-    await canvas.findByRole('button', { name: 'Marking collected…' });
-  },
-};
-
 export const CancellationPending: Story = {
   args: {
     actions: {
@@ -353,12 +353,20 @@ export const StaleAction: Story = {
       await canvas.findByRole('button', { name: 'Close requests now' }),
     );
     await canvas.findByRole('alert');
-    await canvas.findByRole('heading', { name: 'Shopping list' });
+    await canvas.findByRole('link', { name: 'Runner’s list' });
   },
 };
 
-export const Collected: Story = { args: { linkedRunId: 'collected-run' } };
-export const Cancelled: Story = { args: { linkedRunId: 'cancelled-run' } };
+export const Collected: Story = {
+  render: () => (
+    <RunDetails id="collected-run" administrator load={actions.detail} />
+  ),
+};
+export const Cancelled: Story = {
+  render: () => (
+    <RunDetails id="cancelled-run" administrator load={actions.detail} />
+  ),
+};
 export const ShoppingAsAdministrator: Story = {
   args: {
     accountId: 'another-account',
@@ -411,8 +419,11 @@ const historyDetail: RunDetail = {
 };
 
 export const HistoryWithOutcomes: Story = {
+  render: (args) => (
+    <RunDetails administrator id={historyRun.id} load={args.actions.detail} />
+  ),
   args: {
-    linkedRunId: historyRun.id,
+    administrator: true,
     actions: {
       ...actions,
       history: async () => ({ runs: [historyRun], next_cursor: null }),
@@ -422,7 +433,9 @@ export const HistoryWithOutcomes: Story = {
 };
 
 export const HistoryLoading: Story = {
+  render: (args) => <RunHistory administrator load={args.actions.history} />,
   args: {
+    administrator: true,
     actions: {
       ...actions,
       history: () => new Promise(() => {}),
@@ -431,8 +444,9 @@ export const HistoryLoading: Story = {
 };
 
 export const HistoryCancelled: Story = {
+  render: (args) => <RunHistory administrator load={args.actions.history} />,
   args: {
-    linkedRunId: 'history-cancelled-run',
+    administrator: true,
     actions: {
       ...actions,
       history: async () => ({
@@ -461,7 +475,9 @@ export const HistoryCancelled: Story = {
 };
 
 export const HistoryError: Story = {
+  render: (args) => <RunHistory administrator load={args.actions.history} />,
   args: {
+    administrator: true,
     actions: {
       ...actions,
       history: async () => {
@@ -472,7 +488,9 @@ export const HistoryError: Story = {
 };
 
 export const HistoryPagination: Story = {
+  render: (args) => <RunHistory administrator load={args.actions.history} />,
   args: {
+    administrator: true,
     actions: {
       ...actions,
       history: async (cursor) =>
@@ -492,102 +510,5 @@ export const HistoryPagination: Story = {
             },
       detail: async () => historyDetail,
     },
-  },
-};
-
-const partialShopping: OfficeRun = {
-  ...shopping,
-  shopping: shopping.shopping?.map((group) => {
-    if (group.item_id !== 'espresso') return group;
-    return {
-      ...group,
-      unavailable_quantity: 1,
-      collect_quantity: 2,
-      contributions: group.contributions.map((contribution) => {
-        if (contribution.request_id !== 'request-1') return contribution;
-        return {
-          ...contribution,
-          unavailable_quantity: 1,
-          collect_quantity: 1,
-          lines: contribution.lines.map((line) => ({
-            ...line,
-            unavailable_quantity: 1,
-            collect_quantity: 1,
-          })),
-        };
-      }),
-    };
-  }),
-};
-
-export const UnavailableRecorded: Story = {
-  args: {
-    ...meta.args,
-    actions: { ...actions, load: async () => partialShopping },
-  },
-};
-
-export const UnavailableOutcome: Story = {
-  render: (args) => {
-    let current: OfficeRun = shopping;
-    return (
-      <RunsPanel
-        {...args}
-        actions={{
-          ...actions,
-          load: async () => current,
-          setUnavailable: async (active, requestId, lineId, quantity) => {
-            current = {
-              ...active,
-              revision: active.revision + 1,
-              shopping: active.shopping?.map((group) => {
-                const contributions = group.contributions.map(
-                  (contribution) => ({
-                    ...contribution,
-                    lines: contribution.lines.map((line) =>
-                      contribution.request_id === requestId &&
-                      line.id === lineId
-                        ? {
-                            ...line,
-                            unavailable_quantity: quantity,
-                            collect_quantity: line.quantity - quantity,
-                          }
-                        : line,
-                    ),
-                  }),
-                );
-                const unavailable = contributions.reduce(
-                  (sum, contribution) =>
-                    sum +
-                    contribution.lines.reduce(
-                      (subtotal, line) => subtotal + line.unavailable_quantity,
-                      0,
-                    ),
-                  0,
-                );
-                return {
-                  ...group,
-                  unavailable_quantity: unavailable,
-                  collect_quantity: group.quantity - unavailable,
-                  contributions: contributions.map((contribution) => {
-                    const unavailableQuantity = contribution.lines.reduce(
-                      (sum, line) => sum + line.unavailable_quantity,
-                      0,
-                    );
-                    return {
-                      ...contribution,
-                      unavailable_quantity: unavailableQuantity,
-                      collect_quantity:
-                        contribution.quantity - unavailableQuantity,
-                    };
-                  }),
-                };
-              }),
-            };
-            return current;
-          },
-        }}
-      />
-    );
   },
 };

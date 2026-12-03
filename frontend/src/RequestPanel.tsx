@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ScreenLink } from './ScreenLink';
+import { useVisitDraft } from './drafts';
 import {
   ApiError,
   type RequestEditLine,
@@ -55,23 +57,67 @@ export function RequestPanel({
   locked,
   actions,
   onConflict,
+  mode = 'choose',
+  runId = 'standalone',
+  onSaved,
+  onDiscard,
 }: {
+  mode?: 'summary' | 'choose' | 'edit';
+  runId?: string;
+  onSaved?: (message: string) => void;
+  onDiscard?: () => void;
   locked: boolean;
   actions: RequestActions;
   onConflict?: (message: string) => void;
 }) {
   const [menus, setMenus] = useState<ShopMenu[]>([]);
   const [saved, setSaved] = useState<RequestSummary | null>();
-  const [draft, setDraft] = useState<DraftLine[]>([]);
-  const [editing, setEditing] = useState<RequestSummary>();
+  const [storedDraft, setStoredDraft] = useVisitDraft<DraftLine[]>(
+    `request:${runId}:lines`,
+  );
+  const draft = storedDraft ?? [];
+  const setDraft = (next: DraftLine[] | ((rows: DraftLine[]) => DraftLine[])) =>
+    setStoredDraft((previous) =>
+      typeof next === 'function' ? next(previous ?? []) : next,
+    );
+  const [editing, setEditing] = useVisitDraft<RequestSummary>(
+    `request:${runId}:base`,
+  );
+  const initialized = useRef(false);
   const [confirming, setConfirming] = useState<RequestSummary>();
   const [requestError, setRequestError] = useState('');
   const [blocked, setBlocked] = useState(false);
   const mutation = useRef({ version: 0, pending: false });
-  const [itemId, setItemId] = useState('');
-  const [choice, setChoice] = useState<'blend' | 'specialty'>('specialty');
-  const [quantity, setQuantity] = useState('1');
-  const [note, setNote] = useState('');
+  const [fields, setFields] = useVisitDraft<{
+    itemId: string;
+    choice: 'blend' | 'specialty';
+    quantity: string;
+    note: string;
+  }>(`request:${runId}:fields`);
+  const {
+    itemId = '',
+    choice = 'specialty',
+    quantity = '1',
+    note = '',
+  } = fields ?? {};
+  const updateFields = (patch: Partial<NonNullable<typeof fields>>) =>
+    setFields((previous) => ({
+      itemId: itemId || item?.id || '',
+      choice,
+      quantity,
+      note,
+      ...previous,
+      ...patch,
+    }));
+  const setItemId = (itemId: string) => updateFields({ itemId });
+  const setChoice = (choice: 'blend' | 'specialty') => updateFields({ choice });
+  const setQuantity = (quantity: string) => updateFields({ quantity });
+  const setNote = (note: string) => updateFields({ note });
+  function clearDraft() {
+    setStoredDraft(undefined);
+    setEditing(undefined);
+    setFields(undefined);
+  }
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -90,6 +136,24 @@ export function RequestPanel({
           setMenus(rows);
           setSaved(request);
           setRequestError('');
+          if (
+            !initialized.current &&
+            mode === 'edit' &&
+            request &&
+            !editing &&
+            storedDraft === undefined &&
+            !fields
+          ) {
+            initialized.current = true;
+            setStoredDraft(
+              request.lines.map((line) => ({
+                ...line,
+                key: line.id,
+                lineId: line.id,
+              })),
+            );
+            setEditing(request);
+          }
         }
       } catch {
         if (live && mutation.current.version === version)
@@ -110,11 +174,13 @@ export function RequestPanel({
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, [actions]);
+    // Draft setters belong to the visit; polling must not restart on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actions, mode]);
   const items = menus
     .flatMap((shop) => shop.items)
     .filter((item) => item.available && !item.retired);
-  const item = items.find((row) => row.id === itemId) || items[0];
+  const item = itemId ? items.find((row) => row.id === itemId) : items[0];
   const price = item
     ? item.kind === 'coffee'
       ? item[`${choice}_price`]
@@ -124,10 +190,17 @@ export function RequestPanel({
   const sameVersion = (base: RequestSummary) =>
     base.id === saved?.id && base.revision === saved.revision;
   const stale =
+    (!editing &&
+      saved != null &&
+      (storedDraft !== undefined || fields !== undefined)) ||
     (editing && !sameVersion(editing)) ||
     (confirming && !sameVersion(confirming));
-  const isEditing = !!editing && !stale && !closed;
-  const adding = (saved === null && !editing) || isEditing;
+  const showingDraft =
+    mode !== 'summary' &&
+    (Boolean(editing) || storedDraft !== undefined || Boolean(fields));
+  const isEditing = !!editing && !stale && !closed && mode !== 'summary';
+  const adding =
+    mode !== 'summary' && ((saved === null && !editing) || isEditing);
   const draftLines = draft.map((line) => {
     if (line.lineId) return line;
     const current = items.find((row) => row.id === line.item_id);
@@ -141,11 +214,9 @@ export function RequestPanel({
       : line;
   });
   const lines =
-    saved && !isEditing
+    saved && !showingDraft && !isEditing
       ? saved.lines.map((line) => ({ ...line, key: line.id, lineId: line.id }))
-      : editing && !isEditing
-        ? []
-        : draftLines;
+      : draftLines;
   const lineState = (line: DraftLine) => {
     const savedLine = saved?.lines.find((row) => row.id === line.lineId);
     const unavailable =
@@ -171,15 +242,6 @@ export function RequestPanel({
       );
     });
 
-  function startEdit(request: RequestSummary) {
-    setError('');
-    setDraft(
-      request.lines.map((line) => ({ ...line, key: line.id, lineId: line.id })),
-    );
-    setEditing(request);
-    setConfirming(undefined);
-  }
-
   async function save(action: () => Promise<RequestSummary | null>) {
     mutation.current.version += 1;
     mutation.current.pending = true;
@@ -187,9 +249,15 @@ export function RequestPanel({
     setError('');
     try {
       setSaved(await action());
-      setDraft([]);
-      setEditing(undefined);
+      clearDraft();
       setConfirming(undefined);
+      onSaved?.(
+        confirming
+          ? 'Request withdrawn.'
+          : editing
+            ? 'Request updated.'
+            : 'Request submitted.',
+      );
     } catch (problem) {
       const message =
         problem instanceof Error
@@ -207,13 +275,6 @@ export function RequestPanel({
         ]);
         setSaved(latest);
         setMenus(currentMenus);
-        if (
-          editing &&
-          (latest?.id !== editing.id || latest.revision !== editing.revision)
-        ) {
-          setEditing(undefined);
-          setDraft([]);
-        }
       } catch {
         /* Keep the last loaded request while reconnecting. */
       }
@@ -228,11 +289,13 @@ export function RequestPanel({
     <Postcard>
       <section className="stack" aria-label="Your request">
         <h3>
-          {isEditing
-            ? 'Edit request'
-            : saved
-              ? 'Submitted request'
-              : 'Your request draft'}
+          {showingDraft && (closed || stale)
+            ? 'Unsaved request draft'
+            : isEditing
+              ? 'Edit request'
+              : saved
+                ? 'Submitted request'
+                : 'Your request draft'}
         </h3>
         {(error || requestError || stale) && (
           <p role="alert" className="alert">
@@ -242,6 +305,39 @@ export function RequestPanel({
           </p>
         )}
         {closed && <p>Requests are closed for this run.</p>}
+        {showingDraft && (closed || stale) && (
+          <p role="status">
+            Your unsaved draft is preserved below. It cannot be submitted while
+            this run is closed or the saved request has changed.{' '}
+            <ScreenLink href={`/runs/${runId}`}>
+              View authoritative run state
+            </ScreenLink>
+          </p>
+        )}
+        {mode === 'summary' && saved === null && !closed && (
+          <ScreenLink href={`/runs/${runId}/request`}>Choose items</ScreenLink>
+        )}
+        {showingDraft && (closed || stale) && saved && (
+          <section aria-label="Latest saved request">
+            <h4>Latest saved request</h4>
+            {saved.lines.map((line) => (
+              <p key={line.id}>
+                {line.quantity} × {line.name}
+                {line.note && <span> · {line.note}</span>}
+              </p>
+            ))}
+          </section>
+        )}
+        {mode !== 'summary' && fields && !adding && (
+          <section aria-label="Unadded item draft">
+            <h4>Unadded item draft</h4>
+            <p>
+              {quantity} × {item?.name ?? 'Selected item'}
+              {item?.kind === 'coffee' && ` · ${choice}`}
+            </p>
+            {note && <p>{note}</p>}
+          </section>
+        )}
         {saved === undefined && !requestError && (
           <p role="status">Loading your request…</p>
         )}
@@ -339,7 +435,10 @@ export function RequestPanel({
         })}
         <p>
           Estimated total:{' '}
-          {saved && !isEditing ? saved.estimated_total : draftTotal(lines)} RSD
+          {saved && !showingDraft && !isEditing
+            ? saved.estimated_total
+            : draftTotal(lines)}{' '}
+          RSD
         </p>
         {saved &&
           !closed &&
@@ -368,20 +467,14 @@ export function RequestPanel({
             </div>
           ) : (
             <div className="run-actions">
-              <Button
-                variant="secondary"
-                disabled={pending}
-                onClick={() => startEdit(saved)}
-              >
+              <ScreenLink href={`/runs/${runId}/request/edit`}>
                 Edit request
-              </Button>
+              </ScreenLink>
               <Button
                 variant="secondary"
                 disabled={pending}
                 onClick={() => {
                   setError('');
-                  setEditing(undefined);
-                  setDraft([]);
                   setConfirming(saved);
                 }}
               >
@@ -470,6 +563,12 @@ export function RequestPanel({
                     </select>
                   </label>
                 )}
+                {itemId && !item && (
+                  <p role="status">
+                    The selected item is no longer available. Choose another
+                    item to add a line.
+                  </p>
+                )}
                 {price && <p>Displayed price: {price} RSD</p>}
                 <TextField
                   label="Quantity"
@@ -540,15 +639,28 @@ export function RequestPanel({
                 variant="secondary"
                 disabled={pending}
                 onClick={() => {
-                  setEditing(undefined);
-                  setDraft([]);
+                  clearDraft();
                   setError('');
+                  onDiscard?.();
                 }}
               >
                 Cancel editing
               </Button>
             )}
           </>
+        )}
+        {mode !== 'summary' && (showingDraft || fields) && (
+          <Button
+            variant="secondary"
+            disabled={pending}
+            onClick={() => {
+              clearDraft();
+              setError('');
+              onDiscard?.();
+            }}
+          >
+            Discard draft
+          </Button>
         )}
       </section>
     </Postcard>

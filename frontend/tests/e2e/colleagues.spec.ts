@@ -7,7 +7,7 @@ test('administrator hands off a credential and manages office membership across 
 }) => {
   test.setTimeout(90_000);
   const email = `colleague-${randomUUID()}@example.com`;
-  await page.goto('/');
+  await page.goto('/colleagues');
   await page.getByLabel('Email', { exact: true }).fill('colleague@example.com');
   await page
     .getByLabel('Password', { exact: true })
@@ -16,6 +16,11 @@ test('administrator hands off a credential and manages office membership across 
   await page
     .getByLabel('Display name', { exact: true })
     .fill('Browser colleague');
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
+  await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
+  await expect(page.getByLabel('Display name', { exact: true })).toHaveValue(
+    'Browser colleague',
+  );
   await page.getByLabel('Login email', { exact: true }).fill(email);
   await page
     .getByRole('button', { name: 'Add colleague', exact: true })
@@ -30,7 +35,7 @@ test('administrator hands off a credential and manages office membership across 
   await expect(page.locator('.credential')).toHaveCount(0);
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const colleague = await context.newPage();
-  await colleague.goto(page.url());
+  await colleague.goto(new URL('/runs', page.url()).href);
   await colleague.getByLabel('Email', { exact: true }).fill(email);
   await colleague.getByLabel('Password', { exact: true }).fill(temporary);
   await colleague.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -80,6 +85,11 @@ test('administrator hands off a credential and manages office membership across 
   await expect(
     colleague.getByText('colleague@example.com', { exact: true }),
   ).toHaveCount(0);
+  await colleague.goto(new URL('/colleagues', page.url()).href);
+  await expect(
+    colleague.getByText(/administrator access is required/),
+  ).toBeVisible();
+  await colleague.getByRole('link', { name: 'Back to Office runs' }).click();
   const permissions = page
     .locator('.colleague-details')
     .filter({ has: page.getByText(email, { exact: true }) });
@@ -107,7 +117,7 @@ test('administrator hands off a credential and manages office membership across 
       exact: true,
     }),
   ).toBeChecked();
-  await colleague.reload();
+  await colleague.goto(new URL('/colleagues', page.url()).href);
   await expect(
     colleague.getByRole('heading', { name: 'Colleagues and permissions' }),
   ).toBeVisible();
@@ -119,10 +129,13 @@ test('administrator hands off a credential and manages office membership across 
       exact: true,
     }),
   ).not.toBeChecked();
-  await colleague.reload();
+  await expect(
+    colleague.getByText(/administrator access is required/),
+  ).toBeVisible({ timeout: 12000 });
   await expect(
     colleague.getByRole('heading', { name: 'Colleagues and permissions' }),
   ).toHaveCount(0);
+  await colleague.getByRole('link', { name: 'Back to Office runs' }).click();
   expect(
     await colleague.evaluate(
       async () =>
@@ -153,7 +166,7 @@ test('administrator hands off a credential and manages office membership across 
         device.getByRole('heading', { name: 'Office runs', exact: true }),
       ).toBeVisible();
     }
-    await otherDevice.goto(page.url());
+    await otherDevice.goto(new URL('/runs', page.url()).href);
     await signInMember(otherDevice);
     await permissions
       .getByRole('button', {
@@ -200,6 +213,7 @@ test('administrator hands off a credential and manages office membership across 
       });
       if (!response.ok) throw new Error('Unable to create synthetic menu item');
     }, item);
+    await page.getByRole('link', { name: 'Office runs', exact: true }).click();
     await page
       .getByRole('button', { name: 'Announce a 15-minute run' })
       .click();
@@ -218,6 +232,7 @@ test('administrator hands off a credential and manages office membership across 
       ).toBeVisible();
     }
     async function removeAndRestore() {
+      await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
       await permissions
         .getByRole('button', {
           name: 'Remove office access for Browser colleague',
@@ -245,6 +260,9 @@ test('administrator hands off a credential and manages office membership across 
         }),
       ).toBeVisible();
       await signInMember(colleague);
+      await page
+        .getByRole('link', { name: 'Office runs', exact: true })
+        .click();
     }
     await colleague.reload();
     await submitRequest();
@@ -279,19 +297,22 @@ test('administrator hands off a credential and manages office membership across 
       .click();
     await expect(colleague.locator('.active-run')).toBeVisible();
     const runnerRunId = await trackActiveRun();
+    await colleague.getByRole('link', { name: 'Account', exact: true }).click();
     await colleague.getByRole('button', { name: 'Leave office' }).click();
     await expect(
       colleague.getByText(/active run you are running will be cancelled/),
     ).toBeVisible();
     await colleague.getByRole('button', { name: 'Back' }).click();
     await expect(
-      colleague.getByRole('heading', { name: 'Office runs', exact: true }),
+      colleague.getByRole('heading', { name: 'Account', exact: true }),
     ).toBeVisible();
     await colleague.getByRole('button', { name: 'Leave office' }).click();
     await colleague.getByRole('button', { name: 'Confirm leaving' }).click();
     await expect(colleague.getByText('You left the office.')).toBeVisible();
+    await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
     await page.reload();
     await expect(permissions.getByText('Office access ended')).toBeVisible();
+    await page.getByRole('link', { name: 'Run history', exact: true }).click();
     await expect(
       page
         .getByRole('region', { name: 'Run history' })

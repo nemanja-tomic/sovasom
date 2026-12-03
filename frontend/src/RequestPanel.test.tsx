@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { RequestPanel, type RequestActions } from './RequestPanel';
+import { VisitDrafts } from './VisitDrafts';
 import { ApiError, type RequestSummary } from './api';
 
 const saved: RequestSummary = {
@@ -135,7 +136,7 @@ it('refreshes the saved request after another tab wins submission', async () => 
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Add line' }));
   await user.click(screen.getByRole('button', { name: 'Submit request' }));
-  expect(await screen.findByText('Submitted request')).toBeVisible();
+  expect(await screen.findByText('Latest saved request')).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('Already submitted');
 });
 
@@ -146,9 +147,15 @@ it('reduces a flagged line with its original price and saves the changed note', 
     estimated_total: '180.00',
     lines: [{ ...saved.lines[0], quantity: 1, note: 'Bring a lid' }],
   });
-  render(<RequestPanel locked={false} actions={{ ...editingActions, edit }} />);
+  render(
+    <RequestPanel
+      mode="edit"
+      locked={false}
+      actions={{ ...editingActions, edit }}
+    />,
+  );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Edit request' }));
+  await screen.findByLabelText('Quantity for line 1');
   expect(
     screen.getByText(/Original coffee.*180.00 RSD.*Saved price/),
   ).toBeVisible();
@@ -197,6 +204,7 @@ it('shows the latest saved request and locks controls after a closing conflict',
     });
   render(
     <RequestPanel
+      mode="edit"
       locked={false}
       actions={{
         ...editingActions,
@@ -208,10 +216,142 @@ it('shows the latest saved request and locks controls after a closing conflict',
     />,
   );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Edit request' }));
+  await screen.findByLabelText('Quantity for line 1');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
-  expect(await screen.findByText('Latest note')).toBeVisible();
+  expect(
+    await screen.findByRole('region', { name: 'Latest saved request' }),
+  ).toHaveTextContent('Latest note');
   expect(screen.getByRole('alert')).toHaveTextContent('Requests are closed');
   expect(screen.queryByRole('button', { name: 'Edit request' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Withdraw request' })).toBeNull();
+});
+
+it('shows entry links without a request form on the overview', async () => {
+  render(
+    <RequestPanel
+      locked={false}
+      actions={{ ...editingActions, load: async () => null }}
+      mode="summary"
+      runId="run-one"
+    />,
+  );
+  expect(
+    await screen.findByRole('link', { name: 'Choose items' }),
+  ).toHaveAttribute('href', '/runs/run-one/request');
+  expect(screen.queryByRole('button', { name: 'Add line' })).toBeNull();
+});
+
+it('keeps unsaved editing work when navigating away, and displays it when the run closes', async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <VisitDrafts>
+      <RequestPanel
+        runId="original"
+        mode="edit"
+        locked={false}
+        actions={editingActions}
+      />
+    </VisitDrafts>,
+  );
+  await user.type(
+    await screen.findByLabelText('Note for line 1'),
+    'My unsaved note',
+  );
+  rerender(
+    <VisitDrafts>
+      <p>Menus screen</p>
+    </VisitDrafts>,
+  );
+  rerender(
+    <VisitDrafts>
+      <RequestPanel
+        runId="original"
+        mode="edit"
+        locked
+        actions={editingActions}
+      />
+    </VisitDrafts>,
+  );
+  expect(await screen.findByText('My unsaved note')).toBeVisible();
+  expect(screen.getByText(/Your unsaved draft is preserved/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  expect(
+    screen.getByRole('link', { name: 'View authoritative run state' }),
+  ).toHaveAttribute('href', '/runs/original');
+  await user.click(screen.getByRole('button', { name: 'Discard draft' }));
+  expect(screen.queryByText('My unsaved note')).toBeNull();
+});
+
+it('keeps an unadded item note understandable when an edit becomes locked', async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <RequestPanel
+      mode="edit"
+      runId="run"
+      locked={false}
+      actions={editingActions}
+    />,
+  );
+  await user.type(await screen.findByLabelText('Note'), 'Unadded pastry note');
+  rerender(
+    <RequestPanel mode="edit" runId="run" locked actions={editingActions} />,
+  );
+  expect(screen.getByText('Unadded pastry note')).toBeVisible();
+});
+
+it('preserves a choose-items draft when another tab submits before editing', async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <VisitDrafts>
+      <RequestPanel
+        mode="choose"
+        runId="same"
+        locked={false}
+        actions={{
+          ...editingActions,
+          load: async () => null,
+          menus: async () => [
+            {
+              id: 'bakery',
+              name: 'Bakery',
+              items: [
+                {
+                  id: 'pastry',
+                  name: 'Draft pastry',
+                  kind: 'other',
+                  price: '100.00',
+                  blend_price: null,
+                  specialty_price: null,
+                  available: true,
+                  retired: false,
+                  position: 0,
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    </VisitDrafts>,
+  );
+  await user.click(await screen.findByRole('button', { name: 'Add line' }));
+  rerender(
+    <VisitDrafts>
+      <p>Overview</p>
+    </VisitDrafts>,
+  );
+  rerender(
+    <VisitDrafts>
+      <RequestPanel
+        mode="edit"
+        runId="same"
+        locked={false}
+        actions={editingActions}
+      />
+    </VisitDrafts>,
+  );
+  expect(await screen.findByText(/1 × Draft pastry/)).toBeVisible();
+  expect(
+    await screen.findByText(/Your unsaved draft is preserved/),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
 });

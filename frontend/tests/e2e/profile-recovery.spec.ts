@@ -7,13 +7,19 @@ test('profile and reset revoke other devices and preserve identity', async ({
 }) => {
   const email = `recovery-${randomUUID()}@example.com`;
   const corrected = `corrected-${randomUUID()}@example.com`;
-  async function login(target: typeof page, address: string, password: string) {
-    await target.goto('/');
+  async function login(
+    target: typeof page,
+    address: string,
+    password: string,
+    destination = '/',
+  ) {
+    await target.goto(destination);
     await target.getByLabel('Email', { exact: true }).fill(address);
     await target.getByLabel('Password', { exact: true }).fill(password);
     await target.getByRole('button', { name: 'Sign in', exact: true }).click();
   }
   await login(page, 'colleague@example.com', 'synthetic password only');
+  await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
   await page
     .getByLabel('Display name', { exact: true })
     .fill('Recovery colleague');
@@ -39,10 +45,45 @@ test('profile and reset revoke other devices and preserve identity', async ({
   await expect(
     member.getByText('Personal password saved. Please sign in.'),
   ).toBeVisible();
-  await login(member, email, 'personal synthetic password');
+  await login(member, email, 'personal synthetic password', '/account');
+  await expect(
+    member.getByRole('heading', { name: 'Account', exact: true }),
+  ).toBeVisible();
+  await expect(member).toHaveURL(/\/account$/);
+  await member.getByLabel('Your display name').fill('Unfinished name');
+  await member
+    .getByLabel('Current password')
+    .fill('synthetic private credential');
+  await member.getByRole('link', { name: 'Menus', exact: true }).click();
+  await member.goBack();
+  await expect(member).toHaveURL(/\/account$/);
+  await member.goForward();
+  await expect(member).toHaveURL(/\/menus$/);
+  await member.getByRole('link', { name: 'Account', exact: true }).click();
+  await expect(member.getByLabel('Your display name')).toHaveValue(
+    'Unfinished name',
+  );
+  await expect(member.getByLabel('Current password')).toHaveValue('');
+  await member
+    .getByRole('button', { name: 'Discard display name changes' })
+    .click();
+  await expect(member.getByLabel('Your display name')).toHaveValue(
+    'Recovery colleague',
+  );
+  await member.getByLabel('Your display name').fill('Name before sign-out');
+  await member.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await login(member, email, 'personal synthetic password', '/account');
+  await expect(member.getByLabel('Your display name')).toHaveValue(
+    'Recovery colleague',
+  );
   await member.getByLabel('Your display name').fill('Updated colleague');
   await member.getByRole('button', { name: 'Save display name' }).click();
   await expect(member.getByRole('status')).toHaveText('Display name saved.');
+  await expect(member).toHaveURL(/\/account$/);
+  await member.reload();
+  await expect(member.getByLabel('Your display name')).toHaveValue(
+    'Updated colleague',
+  );
   const before = await (await member.request.get('/api/auth/session')).json();
   const second = await browser.newContext({
     ignoreHTTPSErrors: true,
@@ -50,6 +91,7 @@ test('profile and reset revoke other devices and preserve identity', async ({
   });
   const other = await second.newPage();
   await login(other, email, 'personal synthetic password');
+  await other.getByRole('link', { name: 'Account', exact: true }).click();
   await expect(
     other.getByRole('heading', { name: 'Your profile' }),
   ).toBeVisible();
@@ -72,6 +114,7 @@ test('profile and reset revoke other devices and preserve identity', async ({
     other.getByRole('button', { name: 'Sign in', exact: true }),
   ).toBeVisible();
   await login(member, email, 'changed synthetic password');
+  await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
   await page.reload();
   const card = page
     .locator('.colleague-details')

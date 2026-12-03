@@ -6,8 +6,8 @@ from office.requests.models import RequestLine, SubmittedRequest
 DELETED_COLLEAGUE = "Deleted colleague"
 
 
-def request_rows(db, run_id):
-    return db.execute(
+def request_rows(db, run_id, *, account_id=None):
+    query = (
         select(
             SubmittedRequest, func.coalesce(Account.display_name, DELETED_COLLEAGUE), RequestLine
         )
@@ -16,6 +16,9 @@ def request_rows(db, run_id):
         .where(SubmittedRequest.run_id == run_id)
         .order_by(Account.display_name, SubmittedRequest.id, RequestLine.position)
     )
+    if account_id is not None:
+        query = query.where(SubmittedRequest.account_id == account_id)
+    return db.execute(query)
 
 
 def shopping_list(rows):

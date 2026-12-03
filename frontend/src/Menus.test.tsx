@@ -89,3 +89,45 @@ test('refreshes shared menu changes on focus while keeping an editor draft', asy
   window.dispatchEvent(new Event('online'));
   expect(screen.getByLabelText('Item name')).toHaveValue('Draft name');
 });
+
+test('menu draft survives screen navigation, warns on unload and clears on discard', async () => {
+  const user = userEvent.setup();
+  const { VisitDrafts } = await import('./VisitDrafts');
+  const { OfficeHome } = await import('./OfficeHome');
+  render(
+    <VisitDrafts>
+      <OfficeHome
+        account={{
+          id: 'member',
+          display_name: 'Member',
+          email: 'member@example.com',
+          is_administrator: false,
+          is_menu_maintainer: true,
+        }}
+        onSignOut={async () => {}}
+        runs={<p>Run overview</p>}
+        menus={<Menus load={async () => [coffee, bakery]} save={vi.fn()} />}
+      />
+    </VisitDrafts>,
+  );
+  await user.click(screen.getByRole('link', { name: 'Menus' }));
+  await user.click(
+    await screen.findByRole('button', { name: 'Edit Flat white' }),
+  );
+  await user.clear(screen.getByLabelText('Item name'));
+  await user.type(screen.getByLabelText('Item name'), 'Unfinished flat white');
+  await user.click(screen.getByRole('link', { name: 'Office runs' }));
+  const unload = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(unload);
+  expect(unload.defaultPrevented).toBe(true);
+  await user.click(screen.getByRole('link', { name: 'Menus' }));
+  expect(await screen.findByLabelText('Item name')).toHaveValue(
+    'Unfinished flat white',
+  );
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  const cleanUnload = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(cleanUnload);
+  expect(cleanUnload.defaultPrevented).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Edit Flat white' }));
+  expect(screen.getByLabelText('Item name')).toHaveValue('Flat white');
+});

@@ -58,6 +58,10 @@ test('a closing conflict leaves the submitted request visible and locked', async
 });
 
 for (const story of [
+  'overview-empty',
+  'overview-submitted',
+  'contextual-editing',
+  'blocked-draft',
   'draft',
   'notes-and-choices',
   'submitted',

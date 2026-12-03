@@ -17,7 +17,7 @@ test('account deletion ends sessions and anonymizes shared history', async ({
   const password = 'personal synthetic browser password';
   const item = `Deletion test pastry ${suffix}`;
   const note = 'Synthetic private note';
-  await page.goto('/');
+  await page.goto('/colleagues');
   await signIn(page, 'colleague@example.com', 'synthetic password only');
   const colleagues = page.getByRole('region', {
     name: 'Colleagues and permissions',
@@ -66,6 +66,7 @@ test('account deletion ends sessions and anonymizes shared history', async ({
 
     const activePath = `${origin}/api/office/runs/active`;
     const active = page.locator('.active-run');
+    await page.getByRole('link', { name: 'Office runs', exact: true }).click();
     await page
       .getByRole('button', { name: 'Announce a 15-minute run' })
       .click();
@@ -95,6 +96,7 @@ test('account deletion ends sessions and anonymizes shared history', async ({
       lines: [{ name: item, quantity: 1, note }],
     });
 
+    await page.getByRole('link', { name: 'Run history', exact: true }).click();
     const history = page.getByRole('region', { name: 'Run history' });
     const retained = history.locator('.terminal-run').filter({
       has: page.locator(`a[href="?run=${sharedRun.id}"]`),
@@ -112,6 +114,7 @@ test('account deletion ends sessions and anonymizes shared history', async ({
     await expect(member.locator('.active-run')).toBeVisible();
     const runnerRun = await (await page.request.get(activePath)).json();
     activeId = runnerRun.id;
+    await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
     const card = colleagues
       .locator('.colleague-details')
       .filter({ hasText: email });
@@ -126,6 +129,7 @@ test('account deletion ends sessions and anonymizes shared history', async ({
       .click();
     await expect(page.getByText('Account permanently deleted.')).toBeVisible();
     await expect(card).toHaveCount(0);
+    await page.getByRole('link', { name: 'Run history', exact: true }).click();
     await expect(
       retained.getByText('Deleted colleague’s request', { exact: true }),
     ).toBeVisible();

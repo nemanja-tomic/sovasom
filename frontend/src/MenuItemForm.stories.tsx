@@ -24,3 +24,10 @@ export const Pending: StoryObj<typeof MenuItemForm> = {
 export const Validation: StoryObj<typeof MenuItemForm> = {
   args: { item: { ...sampleCoffee, specialty_price: '-1' } },
 };
+export const PermissionLost: StoryObj<typeof MenuItemForm> = {
+  args: {
+    item: sampleCoffee,
+    draft: { ...sampleCoffee, name: 'Unfinished flat white' },
+    readOnly: true,
+  },
+};

@@ -62,7 +62,7 @@ test('run panel stories demonstrate validation, active conflicts and pending fee
   const states = [
     ['duration-validation', 'Enter a whole number from 1 to 180.'],
     ['announcement-error', 'Could not announce the run.'],
-    ['announcement-conflict', 'A colleague announced a run at the same time.'],
+    ['announcement-conflict', 'Another run is active.'],
   ];
   for (const [story, message] of states) {
     await page.goto(
@@ -108,14 +108,49 @@ for (const story of [
   'office-signin--default',
   'office-home--empty',
   'office-home--long-identity',
+  'office-home--menus-screen',
+  'office-home--missing-screen',
+  'office-home--account-screen',
+  'office-home--account-loading',
+  'office-home--account-failure',
+  'office-home--account-unsupported-notifications',
+  'office-home--colleagues-screen',
+  'office-home--colleagues-access-lost',
+  'office-run-details--collected',
+  'office-run-details--administrator',
+  'office-run-details--cancelled',
+  'office-run-details--no-request',
+  'office-run-details--missing',
+  'office-run-details--history',
+  'office-run-details--restricted',
+  'office-run-details--empty-history',
+  'office-runner-list--unavailable-draft',
   'office-screenmessage--access-lost',
 ]) {
   test(`@visual ${story}`, async ({ page }) => {
     await page.goto(`/iframe.html?id=${story}&viewMode=story`);
     await expect(page.locator('#storybook-root')).not.toBeEmpty();
-    if (story.startsWith('office-home--'))
+    if (['office-home--empty', 'office-home--long-identity'].includes(story))
       await expect(
         page.getByRole('heading', { name: 'No active run' }),
+      ).toBeVisible();
+    if (story === 'office-runner-list--unavailable-draft')
+      await expect(
+        page.getByRole('button', {
+          name: 'Discard unavailable quantity changes',
+        }),
+      ).toBeVisible();
+    if (story.startsWith('office-run-details--')) {
+      await expect(page.getByText('Loading run details…')).toHaveCount(0);
+      await expect(page.getByText('Loading run history…')).toHaveCount(0);
+    }
+    if (story.startsWith('office-home--account-') && !story.endsWith('loading'))
+      await expect(
+        page.getByText('Loading notification settings…'),
+      ).toHaveCount(0);
+    if (story === 'office-home--colleagues-screen')
+      await expect(
+        page.getByText('Office colleague', { exact: true }),
       ).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot(`${story}.png`, {
@@ -440,3 +475,32 @@ test('a pending account deletion cannot be submitted twice', async ({
   await confirm.click();
   await expect(confirm).toBeDisabled();
 });
+
+for (const state of ['empty', 'validation', 'pending']) {
+  test(`@visual announcement ${state}`, async ({ page }) => {
+    await page.goto(
+      `/iframe.html?id=office-announcement-screen--${state}&viewMode=story`,
+    );
+    await expect(
+      page.getByRole('heading', { name: 'Announce a run' }),
+    ).toBeVisible();
+    if (state === 'validation')
+      await expect(
+        page.getByText('Enter a whole number from 1 to 180.'),
+      ).toBeVisible();
+    if (state === 'pending')
+      await expect(
+        page.getByRole('button', { name: 'Announcing…' }),
+      ).toBeDisabled();
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page).toHaveScreenshot(
+      `office-announcement-screen--${state}.png`,
+      { fullPage: true, animations: 'disabled' },
+    );
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  });
+}

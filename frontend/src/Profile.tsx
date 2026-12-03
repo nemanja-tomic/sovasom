@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useVisitDraft } from './drafts';
 import { ColleagueAction } from './ColleagueAction';
 import type { Account } from './api';
 import { Button } from './design-system/Button';
@@ -16,6 +17,9 @@ export function Profile({
   saveName: (name: string) => Promise<void>;
   changePassword: (current: string, password: string) => Promise<void>;
 }) {
+  const [nameDraft, setNameDraft] = useVisitDraft<string>(
+    `profile:${account.id}:name`,
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -37,6 +41,7 @@ export function Profile({
         form.reset();
       } else {
         await saveName(String(data.get('name')));
+        setNameDraft(undefined);
         setNotice('Display name saved.');
       }
     } catch (error) {
@@ -62,7 +67,15 @@ export function Profile({
           <TextField
             label="Your display name"
             name="name"
-            defaultValue={account.display_name}
+            value={nameDraft ?? account.display_name}
+            onChange={(event) => {
+              setNameDraft(
+                event.target.value === account.display_name
+                  ? undefined
+                  : event.target.value,
+              );
+              setNotice('');
+            }}
             required
             maxLength={100}
             pattern=".*\S.*"
@@ -71,6 +84,20 @@ export function Profile({
           <Button type="submit" disabled={pending}>
             Save display name
           </Button>
+          {nameDraft !== undefined && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={pending}
+              onClick={() => {
+                setNameDraft(undefined);
+                setError('');
+                setNotice('');
+              }}
+            >
+              Discard display name changes
+            </Button>
+          )}
         </form>
         <form className="stack" onSubmit={(event) => void submit(event, true)}>
           <TextField

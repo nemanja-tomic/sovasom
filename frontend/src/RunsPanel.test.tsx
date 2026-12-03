@@ -1,6 +1,8 @@
+import { VisitDrafts } from './VisitDrafts';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
+import { RunDetails, RunHistory } from './RunScreens';
 import { RunsPanel, type RunActions } from './RunsPanel';
 import { ApiError, type OfficeRun } from './api';
 
@@ -44,22 +46,18 @@ function renderPanel(
   );
 }
 
-test('announces a run with the selected default duration and shows the persisted run', async () => {
-  const announce = vi.fn(async () => run);
+test('offers a dedicated announcement screen from the empty overview', async () => {
   renderPanel({
-    load: vi.fn().mockResolvedValueOnce(null).mockResolvedValue(run),
-    announce,
+    load: async () => null,
+    announce: async () => run,
     cancel: async () => run,
   });
-  await userEvent.click(
-    await screen.findByRole('button', { name: 'Announce a 15-minute run' }),
-  );
-  expect(announce).toHaveBeenCalledWith(15);
-  expect(await screen.findByRole('heading', { name: run.title })).toBeVisible();
-  expect(screen.getByText('Accepting requests')).toBeVisible();
-  expect(screen.getByText('Runner: Test colleague')).toBeVisible();
-  expect(screen.getByText('Monday, 23 November 2026')).toBeVisible();
-  expect(screen.getByText('10:15', { exact: true })).toBeVisible();
+  expect(
+    await screen.findByRole('link', { name: 'Announce a run' }),
+  ).toHaveAttribute('href', '/runs/announce');
+  expect(
+    screen.queryByLabelText('Custom minutes (1–180)'),
+  ).not.toBeInTheDocument();
 });
 
 test('validates custom whole minutes and requires confirmation before cancellation', async () => {
@@ -94,18 +92,6 @@ test('a shopping run is active without a request countdown', async () => {
     screen.getByText('Requests are closed. The runner is shopping.'),
   ).toBeVisible();
   expect(screen.queryByText('Requests close')).not.toBeInTheDocument();
-});
-
-test('rejects invalid custom duration values', async () => {
-  const announce = vi.fn(async () => run);
-  renderPanel({ load: async () => null, announce, cancel: async () => run });
-  const field = await screen.findByLabelText('Custom minutes (1–180)');
-  await userEvent.type(field, '181');
-  expect(screen.getByRole('alert')).toHaveTextContent(
-    'whole number from 1 to 180',
-  );
-  expect(screen.getByRole('button', { name: /Announce a/ })).toBeDisabled();
-  expect(announce).not.toHaveBeenCalled();
 });
 
 test('rejects a stale deadline action and refreshes shopping', async () => {
@@ -164,155 +150,18 @@ test('a new run opens cancellation with its own blank reason', async () => {
   expect(screen.getByLabelText('Optional reason')).toHaveValue('');
 });
 
-test('shows the newly cancelled run alongside a linked collected run', async () => {
-  let active: OfficeRun | null = run;
-  const linkedRun = {
-    ...run,
-    id: 'linked-run',
-    title: 'An earlier run',
-    status: 'collected' as const,
-  };
-  const cancelled = {
-    ...run,
-    status: 'cancelled' as const,
-    cancelled_reason: 'Shop closed',
-  };
-  const user = userEvent.setup();
-  const actions: RunActions = {
-    load: async () => active,
-    history: async () => ({ runs: [], next_cursor: null }),
-    detail: async (id) => ({
-      run: id === run.id ? cancelled : linkedRun,
-      requests: [],
-      shopping: null,
-    }),
-    announce: async () => run,
-    changeDeadline: async () => run,
-    close: async () => run,
-    collect: async () => run,
-    setUnavailable: async () => run,
-    cancel: async () => {
-      active = null;
-      return cancelled;
-    },
-  };
-  render(
-    <RunsPanel
-      accountId={run.runner_id}
-      administrator={false}
-      linkedRunId={linkedRun.id}
-      actions={actions}
-    />,
-  );
-  await screen.findByRole('heading', { name: linkedRun.title });
-  await user.click(screen.getByRole('button', { name: 'Cancel this run' }));
-  await user.click(
-    screen.getByRole('button', { name: 'Confirm cancellation' }),
-  );
-  await screen.findByRole('heading', { name: 'No active run' });
-  await waitFor(() => {
-    expect(screen.getByText('Shop closed', { exact: true })).toBeVisible();
-    expect(
-      screen.getByRole('heading', { name: linkedRun.title }),
-    ).toBeVisible();
-  });
-});
-
-test('the runner records a partial unavailable quantity against one request line', async () => {
-  const shopping: OfficeRun = {
-    ...run,
-    status: 'shopping',
-    revision: 2,
-    shopping: [
-      {
-        shop: 'coffee',
-        item_id: 'espresso',
-        name: 'Espresso',
-        coffee_choice: 'blend',
-        note: '',
-        quantity: 2,
-        unavailable_quantity: 0,
-        collect_quantity: 2,
-        contributions: [
-          {
-            request_id: 'request-1',
-            name: 'Sample colleague',
-            quantity: 2,
-            unavailable_quantity: 0,
-            collect_quantity: 2,
-            lines: [
-              {
-                id: 'line-1',
-                name: 'Espresso',
-                quantity: 2,
-                unavailable_quantity: 0,
-                collect_quantity: 2,
-              },
-            ],
-            submitted_names: { Espresso: 2 },
-          },
-        ],
-      },
-    ],
-  };
-  let current = shopping;
-  const setUnavailable = vi.fn(
-    async (
-      _run: OfficeRun,
-      _requestId: string,
-      _lineId: string,
-      quantity: number,
-    ) => {
-      current = {
-        ...shopping,
-        revision: 3,
-        shopping: shopping.shopping?.map((group) => ({
-          ...group,
-          unavailable_quantity: quantity,
-          collect_quantity: group.quantity - quantity,
-          contributions: group.contributions.map((contribution) => ({
-            ...contribution,
-            unavailable_quantity: quantity,
-            collect_quantity: contribution.quantity - quantity,
-            lines: contribution.lines.map((line) => ({
-              ...line,
-              unavailable_quantity: quantity,
-              collect_quantity: line.quantity - quantity,
-            })),
-          })),
-        })),
-      };
-      return current;
-    },
-  );
-  const user = userEvent.setup();
+test('offers the separate runner list during shopping', async () => {
   renderPanel({
-    load: async () => current,
+    load: async () => ({ ...run, status: 'shopping' }),
     announce: async () => run,
     cancel: async () => run,
-    setUnavailable,
   });
-  const input = await screen.findByLabelText(
-    'Unavailable quantity for Espresso requested by Sample colleague',
-  );
-  await user.clear(input);
-  await user.type(input, '1');
-  await user.click(
-    screen.getByRole('button', {
-      name: 'Save unavailable quantity for Espresso requested by Sample colleague',
-    }),
-  );
-  await waitFor(() =>
-    expect(setUnavailable).toHaveBeenCalledWith(
-      shopping,
-      'request-1',
-      'line-1',
-      1,
-    ),
-  );
   expect(
-    await screen.findAllByText('1 unavailable · 1 to collect'),
-  ).toHaveLength(2);
+    await screen.findByRole('link', { name: 'Runner’s list' }),
+  ).toHaveAttribute('href', '/runs/run-1/shopping');
+  expect(
+    screen.queryByRole('button', { name: 'Everything collected' }),
+  ).not.toBeInTheDocument();
 });
 
 test('loads more run summaries and opens retained outcome details', async () => {
@@ -379,22 +228,67 @@ test('loads more run summaries and opens retained outcome details', async () => 
     setUnavailable: async () => run,
   };
   const user = userEvent.setup();
-  render(
-    <RunsPanel accountId="account-1" administrator={false} actions={actions} />,
-  );
+  render(<RunHistory administrator load={history} />);
   await screen.findByRole('heading', { name: latest.title });
   await user.click(screen.getByRole('button', { name: 'Load more' }));
   await screen.findByRole('heading', { name: older.title });
-  await user.click(screen.getAllByRole('button', { name: 'Show details' })[0]);
-  expect(
-    await screen.findByRole('region', { name: 'Run outcome' }),
-  ).toHaveTextContent('1 collected · 1 unavailable');
-  await user.click(screen.getByText('Sample colleague’s request'));
-  expect(
-    await screen.findAllByText('1 collected · 1 unavailable'),
-  ).toHaveLength(2);
+  expect(screen.getByRole('link', { name: latest.title })).toHaveAttribute(
+    'href',
+    `/runs/${latest.id}`,
+  );
+  render(<RunDetails id={latest.id} administrator load={actions.detail} />);
+  expect(await screen.findByText('Sample colleague’s request')).toBeVisible();
+  expect(await screen.findByText('1 unavailable · 1 collected')).toBeVisible();
   expect(history).toHaveBeenLastCalledWith({
     before_ended_at: latest.ended_at,
     before_id: latest.id,
   });
+});
+
+test('retains closing time and cancellation forms during visit navigation and clears explicit discard', async () => {
+  const user = userEvent.setup();
+  const actions: RunActions = {
+    load: async () => run,
+    history: async () => ({ runs: [], next_cursor: null }),
+    detail: vi.fn(),
+    announce: vi.fn(),
+    changeDeadline: vi.fn(),
+    close: vi.fn(),
+    collect: vi.fn(),
+    cancel: vi.fn(),
+    setUnavailable: vi.fn(),
+  };
+  const panel = (
+    <RunsPanel accountId="account-1" administrator={false} actions={actions} />
+  );
+  const { rerender } = render(<VisitDrafts>{panel}</VisitDrafts>);
+  await user.click(
+    await screen.findByRole('button', { name: 'Change closing time' }),
+  );
+  await user.type(screen.getByLabelText('Minutes from now (1–180)'), '23');
+  await user.click(screen.getByRole('button', { name: 'Cancel this run' }));
+  await user.type(
+    screen.getByLabelText('Optional reason'),
+    'Unfinished reason',
+  );
+  rerender(
+    <VisitDrafts>
+      <p>Menus</p>
+    </VisitDrafts>,
+  );
+  rerender(<VisitDrafts>{panel}</VisitDrafts>);
+  expect(await screen.findByLabelText('Minutes from now (1–180)')).toHaveValue(
+    23,
+  );
+  expect(screen.getByLabelText('Optional reason')).toHaveValue(
+    'Unfinished reason',
+  );
+  const dirtyUnload = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(dirtyUnload);
+  expect(dirtyUnload.defaultPrevented).toBe(true);
+  await user.click(screen.getByRole('button', { name: 'Keep closing time' }));
+  await user.click(screen.getByRole('button', { name: 'Keep run' }));
+  const cleanUnload = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(cleanUnload);
+  expect(cleanUnload.defaultPrevented).toBe(false);
 });

@@ -1,6 +1,6 @@
 # Application navigation and administrator-only run history
 
-Status: ready-for-agent
+Status: done
 Blocked by: None
 
 ## Problem Statement
@@ -140,3 +140,7 @@ Every screen has a distinct URL. Browser navigation, refresh, bookmarks, sign-in
 - The accepted prototype is evidence for screen separation and the approved Postcard Club design. Later confirmed lifecycle, menu, access and privacy rules take precedence over illustrative prototype behavior.
 - Existing frontend/backend test facilities are already sufficient for the agreed verification plan. Routing implementation and exact screen addresses remain routine implementation choices rather than unresolved product decisions.
 - Source context: [original build specification](../office-ordering/spec.md), [approved prototype](../office-ordering/prototype/frontend-prototype.html), [visual-direction decision](../office-ordering/issues/03-visual-direction.md), [lifecycle decision](../office-ordering/issues/02-run-lifecycle.md), [office-access decision](../office-ordering/issues/06-office-access.md), [shared domain glossary](../../GLOSSARY.md), and [testing reference](../../docs/reference/testing.md).
+
+## Implementation completion
+
+All seven implementation tickets are done on `integration/app-navigation`. See [verification](verification.md).

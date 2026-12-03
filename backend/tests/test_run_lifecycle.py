@@ -195,11 +195,9 @@ def test_runner_shopping_groups_and_terminal_details_preserve_requests(office, c
     assert detail["run"]["ended_at"]
     assert [(row["name"], len(row["lines"])) for row in detail["requests"]] == [
         ("Sample member", 1),
-        ("Test colleague", 5),
     ]
     assert detail["requests"][0]["lines"][0]["unit_price"] == "120.00"
     assert detail["requests"][0]["lines"][0]["name"] == "House espresso"
-    assert detail["requests"][1]["lines"][0]["name"] == "Espresso"
     assert (
         client.post(
             f"{path}/cancel", headers=headers, json={"revision": closed.json()["revision"]}
@@ -214,9 +212,7 @@ def test_runner_records_bounded_unavailable_quantities_and_history_preserves_out
     client, _, headers, item, request_path = prepare(office)
     run_path = request_path.removesuffix("/request")
     original = {"item_id": item["id"], "quantity": 3, "coffee_choice": "blend"}
-    runner_request = client.post(
-        request_path, headers=headers, json={"lines": [original]}
-    ).json()
+    runner_request = client.post(request_path, headers=headers, json={"lines": [original]}).json()
     member_request = colleague.post(
         request_path, headers=headers_for(colleague), json={"lines": [original]}
     ).json()
@@ -300,10 +296,7 @@ def test_runner_records_bounded_unavailable_quantities_and_history_preserves_out
         member_summary["lines"][0]["name"],
         member_summary["lines"][0]["unit_price"],
     ) == (3, 3, "Espresso", "120.00")
-    assert (
-        client.get("/api/office/runs/active").json()["shopping"][0]["unavailable_quantity"]
-        == 5
-    )
+    assert client.get("/api/office/runs/active").json()["shopping"][0]["unavailable_quantity"] == 5
 
     collected = client.post(
         f"{run_path}/collect",
@@ -312,9 +305,12 @@ def test_runner_records_bounded_unavailable_quantities_and_history_preserves_out
     )
     assert collected.status_code == 200
     history = colleague.get("/api/office/runs/history")
-    assert history.status_code == 200
-    assert history.json()["runs"][0]["id"] == collected.json()["id"]
-    detail = colleague.get(run_path).json()
+    assert history.status_code == 403
+    assert client.get("/api/office/runs/history").json()["runs"][0]["id"] == collected.json()["id"]
+    own = colleague.get(run_path).json()
+    assert own["shopping"] is None
+    assert len(own["requests"]) == 1
+    detail = client.get(run_path).json()
     assert detail["shopping"][0]["collect_quantity"] == 1
     assert detail["shopping"][0]["unavailable_quantity"] == 5
     assert sorted(
@@ -352,9 +348,7 @@ def test_run_history_loads_ten_summaries_then_retained_cancelled_runs(office):
     assert len(older["runs"]) == 2
     assert older["next_cursor"] is None
     assert not ({run["id"] for run in first["runs"]} & {run["id"] for run in older["runs"]})
-    assert {run["id"] for run in first["runs"] + older["runs"]} == {
-        run["id"] for run in created
-    }
+    assert {run["id"] for run in first["runs"] + older["runs"]} == {run["id"] for run in created}
     detail = client.get(f"/api/office/runs/{created[0]['id']}").json()
     assert detail["run"]["cancelled_reason"] == "Synthetic reason 0"
     assert detail["requests"] == []

@@ -74,6 +74,7 @@ const meta = {
   title: 'Office/Request panel',
   component: RequestPanel,
   args: {
+    mode: 'choose',
     locked: false,
     actions: {
       menus: async () => menus,
@@ -162,14 +163,15 @@ const preserved: RequestSummary = {
     saved.lines[1],
   ],
 };
-const startEdit: NonNullable<Story['play']> = async ({ canvas, userEvent }) => {
-  await userEvent.click(
-    await canvas.findByRole('button', { name: 'Edit request' }),
-  );
+const startEdit: NonNullable<Story['play']> = async ({ canvas }) => {
+  await canvas.findByLabelText('Quantity for line 1');
 };
 
 export const EditingSavedLines: Story = {
-  args: { actions: { ...meta.args.actions, load: async () => preserved } },
+  args: {
+    mode: 'edit',
+    actions: { ...meta.args.actions, load: async () => preserved },
+  },
   play: startEdit,
 };
 export const LockedSavedRequest: Story = {
@@ -185,6 +187,7 @@ export const WithdrawalConfirmation: Story = {
 };
 export const EditConflict: Story = {
   args: {
+    mode: 'edit',
     actions: {
       ...meta.args.actions,
       load: async () => saved,
@@ -203,6 +206,7 @@ export const EditConflict: Story = {
 };
 export const EditingError: Story = {
   args: {
+    mode: 'edit',
     actions: {
       ...meta.args.actions,
       load: async () => saved,
@@ -212,4 +216,28 @@ export const EditingError: Story = {
     },
   },
   play: EditConflict.play,
+};
+
+export const OverviewEmpty: Story = {
+  args: { mode: 'summary', runId: 'synthetic-run' },
+};
+export const OverviewSubmitted: Story = {
+  args: { ...Submitted.args, mode: 'summary', runId: 'synthetic-run' },
+};
+export const ContextualEditing: Story = {
+  args: { ...EditingSavedLines.args, mode: 'edit', runId: 'synthetic-run' },
+};
+export const BlockedDraft: Story = {
+  args: EditConflict.args,
+  play: async (context) => {
+    await startEdit(context);
+    await context.userEvent.type(
+      context.canvas.getByLabelText('Note for line 1'),
+      ' · Unsaved draft note',
+    );
+    await context.userEvent.click(
+      context.canvas.getByRole('button', { name: 'Save changes' }),
+    );
+    await context.canvas.findByRole('alert');
+  },
 };
