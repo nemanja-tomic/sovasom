@@ -58,7 +58,23 @@ The server runs read-only with the `issues`, `rules`, `quality-gates`, `security
 change issue or hotspot statuses and does not analyze code. Use it to look up findings, rule
 details and coverage gaps; only `scan` decides whether a ticket is done. If a lookup fails with a
 certificate error, a TLS-inspecting proxy is intercepting the container's traffic; the container
-needs that proxy's root certificate.
+needs that proxy's root certificate. Some tools still require a `projectKey` argument; pass
+`nemanja-tomic_sovasom`.
+
+Behind such a proxy, override the server in your user-level `~/.codex/config.toml`. Copy the
+`sonarqube` entry from [.codex/config.toml](../.codex/config.toml), mount the single root
+certificate (a PEM file, for example `~/.certs/zscaler-root.pem`) and change the `sh -c` command
+to import it into a copy of the Java trust store before starting the server:
+
+```sh
+cp "$JAVA_HOME/lib/security/cacerts" /tmp/cacerts && \
+  keytool -importcert -noprompt -alias corporate -file /certs/root.pem \
+    -keystore /tmp/cacerts -storepass changeit && exec docker-entrypoint
+```
+
+Add `-v "$HOME/.certs/zscaler-root.pem:/certs/root.pem:ro"`, `--entrypoint sh` and
+`-e JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/tmp/cacerts -Djavax.net.ssl.trustStorePassword=changeit"`
+to the `docker run` options and pass the script above to the image as `-c`.
 
 ## Check connections
 
