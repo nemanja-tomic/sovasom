@@ -61,20 +61,10 @@ certificate error, a TLS-inspecting proxy is intercepting the container's traffi
 needs that proxy's root certificate. Some tools still require a `projectKey` argument; the agent instructions
 in [AGENTS.md](../AGENTS.md) tell agents to always pass `nemanja-tomic_sovasom`.
 
-Behind such a proxy, override the server in your user-level `~/.codex/config.toml`. Copy the
-`sonarqube` entry from [.codex/config.toml](../.codex/config.toml), mount the single root
-certificate (a PEM file, for example `~/.certs/zscaler-root.pem`) and change the `sh -c` command
-to import it into a copy of the Java trust store before starting the server:
-
-```sh
-cp "$JAVA_HOME/lib/security/cacerts" /tmp/cacerts && \
-  keytool -importcert -noprompt -alias corporate -file /certs/root.pem \
-    -keystore /tmp/cacerts -storepass changeit && exec docker-entrypoint
-```
-
-Add `-v "$HOME/.certs/zscaler-root.pem:/certs/root.pem:ro"`, `--entrypoint sh` and
-`-e JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/tmp/cacerts -Djavax.net.ssl.trustStorePassword=changeit"`
-to the `docker run` options and pass the script above to the image as `-c`.
+Behind such a proxy, export `SONARQUBE_CA_CERT` with the path of the proxy's single root
+certificate (a PEM file, for example `~/.certs/zscaler-root.pem`) in your shell profile and open a
+new terminal. The launcher then mounts that file and imports it into a copy of the container's Java
+trust store before starting the server. Without the variable the server starts unchanged.
 
 ## Check connections
 
