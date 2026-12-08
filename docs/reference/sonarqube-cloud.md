@@ -36,15 +36,12 @@ Cloud branch and reports what the build server will report for the same code.
 1. Ask an organization owner to add you to the SonarQube Cloud organization with Execute Analysis
    only. You need no other permission.
 2. In SonarQube Cloud, open My Account > Security and generate a personal token.
-3. Export the token in your shell without saving it in shell history. The prompt below reads it
-   without echoing it and never places it on a command line:
-
-   ```sh
-   read -rs SONAR_TOKEN && export SONAR_TOKEN
-   ```
-
-   Keep the token out of tracked files and the application's `.env`. Put it in your shell profile
-   only if the profile is private to you.
+3. Put the token in the ignored `.env` as `SONAR_TOKEN` and run
+   `uv run --frozen python scripts/configure-mcp.py`, which exports it from your `.zshrc` (see
+   [Optional MCP tools](../mcp.md#credentials)). Open a new terminal afterwards so agents inherit it.
+   Never put it in tracked files. To use it in one shell only, run
+   `read -rs SONAR_TOKEN && export SONAR_TOKEN`, which reads it without echoing it or saving it in
+   shell history.
 
 4. Install Docker. The scan runs the pinned scanner image and a disposable PostgreSQL container, so
    you need no local scanner, Java runtime or database.

@@ -9,7 +9,7 @@ generated copies.
 
 | Input or output                                                                     | Owner and use                                                                                                                        |
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `.env.example` → ignored local `.env`                                               | Developer: local Compose settings and first account; optional MCP tokens are read only by MCP setup                                  |
+| `.env.example` → ignored local `.env`                                               | Developer: local Compose settings and first account; optional MCP and Sonar tokens are read only by `configure-mcp.py`               |
 | `infra/{foundation,application}/terraform.tfvars`                                   | Operator: resource inputs copied from examples; actual deployment identifiers stay private                                           |
 | Each root's `production.tfbackend`; foundation `backend.tf`                         | Operator: S3 state location and local credential profile; join existing state before planning                                        |
 | `.scratch/private/deployment.json`                                                  | Saved `configure-github.py` answers and paths to private files, not their secret contents; alternate `--config` must also be ignored |

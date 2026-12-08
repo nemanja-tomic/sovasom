@@ -14,13 +14,14 @@ installation is needed.
 ## Credentials
 
 Browser tools need no service tokens. For GitHub/Postman, put your personal `GITHUB_PAT_TOKEN` and
-`POSTMAN_API_KEY` in ignored `.env`, then run:
+`POSTMAN_API_KEY` in ignored `.env`. Add your `SONAR_TOKEN` there too so agents can run the
+[Sonar check](reference/sonarqube-cloud.md#developer-setup). Then run:
 
 ```sh
 uv run --frozen python scripts/configure-mcp.py
 ```
 
-This was formerly named `onboard.py`. It reads only those two tokens, without shell expansion, and
+This was formerly named `onboard.py`. It reads only those three tokens, without shell expansion, and
 updates one managed `.zshrc` block, preserving other settings. Missing/example tokens fail before
 shell changes. Both files contain plaintext tokens and are restricted to owner read/write. Use a
 fine-grained GitHub token restricted to the required repository/read permissions.

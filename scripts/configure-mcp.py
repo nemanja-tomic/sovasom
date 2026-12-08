@@ -1,4 +1,4 @@
-"""Install Codex MCP token exports from .env into your zsh startup file."""
+"""Install MCP and Sonar token exports from .env into your zsh startup file."""
 
 import argparse
 import os
@@ -10,8 +10,8 @@ from dotenv import dotenv_values
 
 START = "# >>> coffee-app MCP >>>"
 END = "# <<< coffee-app MCP <<<"
-KEYS = ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY")
-PLACEHOLDERS = {"your-github-token", "your-postman-key"}
+KEYS = ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY", "SONAR_TOKEN")
+PLACEHOLDERS = {"your-github-token", "your-postman-key", "your-sonar-token"}
 
 
 def updated_profile(content, values):
@@ -44,7 +44,7 @@ def main():
     try:
         config = args.env_file.expanduser().resolve()
         if not config.is_file():
-            raise ValueError("Copy .env.example to .env and fill in the two MCP tokens first.")
+            raise ValueError("Copy .env.example to .env and fill in the tokens first.")
         profile = args.zshrc.expanduser().resolve()
         original = profile.read_text() if profile.exists() else ""
         updated = updated_profile(original, dotenv_values(config, interpolate=False))

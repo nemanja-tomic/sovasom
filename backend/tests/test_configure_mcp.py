@@ -27,6 +27,7 @@ def test_mcp_setup_preserves_shell_settings_and_safely_exports_literal_tokens(tm
     tokens = {
         "GITHUB_PAT_TOKEN": f"synthetic' $(touch {sentinel}) `$HOME` # ${{UNCHANGED}}",
         "POSTMAN_API_KEY": 'synthetic "postman"; echo bad',
+        "SONAR_TOKEN": "synthetic-sonar-token",
     }
     for key, value in {**tokens, "DATABASE_PASSWORD": "not-for-shell"}.items():
         set_key(config, key, value)
@@ -56,7 +57,7 @@ def test_mcp_setup_preserves_shell_settings_and_safely_exports_literal_tokens(tm
             str(profile),
             sys.executable,
             "import json, os; print(json.dumps({k: os.environ[k] for k in "
-            '["GITHUB_PAT_TOKEN", "POSTMAN_API_KEY", "EXISTING_SETTING"]}))',
+            '["GITHUB_PAT_TOKEN", "POSTMAN_API_KEY", "SONAR_TOKEN", "EXISTING_SETTING"]}))',
         ],
         capture_output=True,
         text=True,
@@ -76,6 +77,7 @@ def test_invalid_tokens_leave_profile_untouched(tmp_path, invalid):
     config = tmp_path / ".env"
     profile = tmp_path / ".zshrc"
     set_key(config, "GITHUB_PAT_TOKEN", "synthetic-github")
+    set_key(config, "SONAR_TOKEN", "synthetic-sonar")
     if invalid is not None:
         set_key(config, "POSTMAN_API_KEY", invalid)
     profile.write_text("# unchanged\n")
@@ -88,7 +90,7 @@ def test_invalid_tokens_leave_profile_untouched(tmp_path, invalid):
 
 def test_mcp_setup_respects_zdotdir_and_preserves_symlink(tmp_path):
     config = tmp_path / ".env"
-    for key in ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY"):
+    for key in ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY", "SONAR_TOKEN"):
         set_key(config, key, "synthetic-token")
     dotdir = tmp_path / "zsh"
     dotdir.mkdir()
@@ -118,7 +120,7 @@ def test_mcp_setup_respects_zdotdir_and_preserves_symlink(tmp_path):
 def test_malformed_managed_blocks_are_not_overwritten(tmp_path, content):
     config = tmp_path / ".env"
     profile = tmp_path / ".zshrc"
-    for key in ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY"):
+    for key in ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY", "SONAR_TOKEN"):
         set_key(config, key, "synthetic-token")
     profile.write_text(content)
     result = configure_mcp(config, profile)
