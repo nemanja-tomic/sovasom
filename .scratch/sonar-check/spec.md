@@ -136,6 +136,12 @@ Dependencies: pytest-cov and the Vitest V8 coverage provider are added as exact-
 - Agents never change issue or hotspot statuses and never add NOSONAR without explicit per-line approval. A suspected false positive is raised with the developer, who decides in SonarQube Cloud.
 - Developer documentation gains a SonarQube Cloud setup reference covering personal token creation, organization membership with Execute Analysis, exporting `SONAR_TOKEN` without saving it in shell history, and the commands. It is linked from the developer checks before finishing. The reference also covers the one-time owner steps: disabling Automatic Analysis, creating the machine account and granting its permissions, and adding the repository secret.
 
+### SonarQube MCP server
+- The repository's MCP configuration includes the official SonarQube MCP server, run from a pinned container image over stdio, so agents can look up findings, rule details, gate conditions, coverage gaps and duplications while fixing a failing Sonar check.
+- It runs in read-only mode with only lookup toolsets enabled, fixed to this project's organization and project key. Snippet analysis is not enabled.
+- It reuses each developer's `SONAR_TOKEN` through environment forwarding; no extra token is needed.
+- The Sonar check `scan` command remains the only gate for completing a ticket.
+
 ## Testing Decisions
 
 - Tests exercise only the Sonar check script's command-line interface, run as a subprocess. They assert observable behavior: exit codes, printed findings and messages, external calls made and branches deleted. They do not test internal functions or the scanner itself.
@@ -164,7 +170,7 @@ Dependencies: pytest-cov and the Vitest V8 coverage provider are added as exact-
 
 - Pull request analysis and pull request decoration; the project does not use pull requests.
 - Running the Sonar check from git hooks.
-- Local-only analysis that publishes nothing, such as the SonarQube MCP server or SonarQube for IDE connected mode.
+- Local-only analysis that publishes nothing as a replacement for the Sonar check, such as SonarQube MCP snippet analysis or SonarQube for IDE connected mode. The read-only SonarQube MCP server is in scope only as a lookup aid for findings and rules.
 - Investigating or fixing the current failing Automatic Analysis result on `main`.
 - Custom quality gates or quality profile changes; the project keeps "Sonar way".
 - Coverage from Storybook, Playwright component or end-to-end suites.
