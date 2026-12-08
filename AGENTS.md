@@ -46,7 +46,23 @@ Use a single shared domain context across the monorepo. Before exploring or chan
 
 ## Branching strategy
 
-This repository uses trunk-based development. Push release fixes directly to `main`.
+This repository uses trunk-based development with short-lived spec branches.
+
+1. Work each ticket on a local branch named after the spec's feature slug (`.scratch/<feature-slug>/`). Use one branch per ticket: create it for the ticket, then merge and delete it before starting the next ticket of the same spec, which recreates the branch.
+2. Pass the Sonar check (below) before setting `Status: done`.
+3. Merge the branch into `main` locally.
+4. Run `uv run --frozen python scripts/sonar-check.py cleanup` to delete the merged local branch.
+5. Push `main`. Pushes to `main` trigger releases.
+
+Urgent fixes follow the same flow, using the slug of the spec they fix.
+
+## Sonar check
+
+- Before setting a ticket to `Status: done`, run `uv run --frozen python scripts/sonar-check.py scan` on the spec branch. The ticket is done only when it exits 0. If the gate fails, keep fixing and rerun.
+- If the check cannot run (missing `SONAR_TOKEN`, network failure or SonarQube Cloud outage), stop and ask the developer. Do not skip it or retry in a loop.
+- Never change issue or hotspot statuses. Never add `NOSONAR` without the developer's explicit approval for that specific line.
+- If a finding looks like a false positive, stop and explain it to the developer, who decides in SonarQube Cloud.
+- Setup and refusal meanings are in `docs/reference/sonarqube-cloud.md`.
 
 ## Public repository configuration
 

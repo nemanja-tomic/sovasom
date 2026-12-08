@@ -1,0 +1,352 @@
+"""Sonar check `scan` CLI behavior in real temporary git repositories (synthetic data)."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+TOKEN = "synthetic-sonar-token-0123456789"
+PROJECT = "example-org_example-project"
+BRANCH = "sample-feature"
+
+
+class FakeSonarApi(BaseHTTPRequestHandler):
+    gate = "OK"
+    requests = []
+    issue_pages = 1
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        query = parse_qs(url.query)
+        type(self).requests.append((url.path, query, self.headers.get("Authorization")))
+        page = int(query.get("p", ["1"])[0])
+        bodies = {
+            "/api/qualitygates/project_status": {"projectStatus": {"status": type(self).gate}},
+            "/api/issues/search": {
+                "paging": {"total": type(self).issue_pages},
+                "issues": [
+                    {
+                        "component": f"{PROJECT}:backend/office/a.py",
+                        "line": 12,
+                        "rule": "python:S1234",
+                        "severity": "MAJOR",
+                        "message": "Synthetic issue" + ("" if page == 1 else f" page {page}"),
+                    }
+                ],
+            },
+            "/api/hotspots/search": {
+                "hotspots": [
+                    {
+                        "component": f"{PROJECT}:scripts/b.py",
+                        "line": 3,
+                        "ruleKey": "python:S5678",
+                        "vulnerabilityProbability": "HIGH",
+                        "message": "Synthetic hotspot",
+                    }
+                ]
+            },
+        }
+        body = json.dumps(bodies.get(url.path, {})).encode()
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def api():
+    FakeSonarApi.gate = "OK"
+    FakeSonarApi.issue_pages = 1
+    FakeSonarApi.requests = []
+    server = HTTPServer(("127.0.0.1", 0), FakeSonarApi)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+def fake_tool(directory, name, body):
+    path = directory / name
+    path.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "with open(os.environ['COMMAND_LOG'], 'a') as f:\n"
+        f"    f.write(json.dumps({{'tool': '{name}', 'args': sys.argv[1:],"
+        " 'database_url': os.environ.get('TEST_DATABASE_URL')}) + '\\n')\n" + body
+    )
+    path.chmod(0o700)
+
+
+def write_spec(repo, slug):
+    (repo / ".scratch" / slug).mkdir(parents=True, exist_ok=True)
+    (repo / ".scratch" / slug / "spec.md").write_text("# Synthetic spec\n")
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def sonar(tmp_path, api):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "frontend").mkdir()
+    shutil.copy(REPO / "scripts/sonar-check.py", repo / "scripts")
+    (repo / "sonar-project.properties").write_text(f"sonar.projectKey={PROJECT}\n")
+    git(repo, "init", "-b", "main")
+    git(repo, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "add", ".")
+    git(repo, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-m", "init")
+    origin = tmp_path / "origin.git"
+    subprocess.run(
+        ["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True
+    )
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "origin", "main")
+    git(repo, "checkout", "-b", BRANCH)
+    # The tracker is untracked in real checkouts, so it must not count as a dirty tree.
+    write_spec(repo, BRANCH)
+
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    log = tmp_path / "commands"
+    fake_tool(tools, "uv", "sys.exit(int(os.environ.get('FAIL_TOOL') == 'uv'))\n")
+    fake_tool(tools, "npm", "sys.exit(int(os.environ.get('FAIL_TOOL') == 'npm'))\n")
+    fake_tool(
+        tools,
+        "docker",
+        """
+import urllib.request
+if sys.argv[1] == 'run' and '-d' in sys.argv:
+    sys.exit(int(os.environ.get('FAIL_TOOL') == 'postgres'))
+if sys.argv[1] != 'run':
+    sys.exit(0)
+host = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('SONAR_HOST_URL='))
+status = json.load(urllib.request.urlopen(host + '/api/qualitygates/project_status'))
+if os.environ.get('FAIL_TOOL') == 'scanner':
+    print('ERROR: analysis failed')
+    sys.exit(1)
+if status['projectStatus']['status'] != 'OK':
+    print('INFO: QUALITY GATE STATUS: FAILED')
+    sys.exit(1)
+""",
+    )
+
+    def run(*args, **env):
+        result = subprocess.run(
+            [sys.executable, str(repo / "scripts/sonar-check.py"), *args],
+            env={
+                **os.environ,
+                "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+                "COMMAND_LOG": str(log),
+                "SONAR_TOKEN": TOKEN,
+                "SONAR_HOST_URL": api,
+                "TEST_DATABASE_URL": "postgresql://developer:real@localhost/real",
+                **env,
+            },
+            capture_output=True,
+            text=True,
+        )
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return result, calls
+
+    run.repo = repo
+    return run
+
+
+def container_calls(calls, verb):
+    return [c for c in calls if c["tool"] == "docker" and c["args"][0] == verb]
+
+
+def test_passing_scan_is_the_default_and_scans_the_branch(sonar, api):
+    result, calls = sonar()
+
+    assert result.returncode == 0, result.stderr
+    assert "OK" in result.stdout
+    scanner = calls[-1]["args"]
+    assert f"-Dsonar.branch.name={BRANCH}" in scanner
+    assert "-Dsonar.qualitygate.wait=true" in scanner
+    assert f"{api}/dashboard?id={PROJECT}&branch={BRANCH}" in result.stdout
+
+
+def test_failing_gate_prints_findings_and_exits_nonzero(sonar):
+    FakeSonarApi.gate = "ERROR"
+
+    result, _ = sonar("scan")
+
+    assert result.returncode != 0
+    assert "ERROR" in result.stdout
+    assert "backend/office/a.py:12 python:S1234 MAJOR Synthetic issue" in result.stdout
+    assert "scripts/b.py:3 python:S5678 HIGH Synthetic hotspot" in result.stdout
+    authenticated = [r for r in FakeSonarApi.requests if r[2]]
+    assert len(authenticated) == 3
+    for _path, query, auth in authenticated:
+        assert query["branch"] == [BRANCH]
+        assert auth == f"Bearer {TOKEN}"
+
+
+def test_scanner_failure_does_not_read_stale_results(sonar):
+    result, _ = sonar(FAIL_TOOL="scanner")
+
+    assert result.returncode != 0
+    assert "scanner failed" in result.stderr
+    assert not [r for r in FakeSonarApi.requests if r[0] != "/api/qualitygates/project_status"]
+    assert "Quality gate:" not in result.stdout
+
+
+def test_all_pages_of_findings_are_listed(sonar):
+    FakeSonarApi.issue_pages = 2
+
+    result, _ = sonar()
+
+    assert "Synthetic issue\n" in result.stdout
+    assert "Synthetic issue page 2" in result.stdout
+
+
+def test_postgres_readiness_is_checked_over_tcp(sonar):
+    _, calls = sonar()
+
+    probe = container_calls(calls, "exec")[0]["args"]
+    assert "psql" in probe
+    assert probe[probe.index("-h") + 1] == "127.0.0.1"
+
+
+def test_backend_suite_uses_disposable_database_not_preset_one(sonar):
+    result, calls = sonar()
+
+    assert result.returncode == 0, result.stderr
+    started = container_calls(calls, "run")[0]
+    assert started["args"][-1] == "postgres:19.0"
+    backend = next(c for c in calls if c["tool"] == "uv")
+    assert "real" not in backend["database_url"]
+    assert backend["database_url"].startswith("postgresql+psycopg://")
+    assert len(container_calls(calls, "rm")) == 1
+
+
+@pytest.mark.parametrize("failure", ["uv", "npm"])
+def test_failing_suite_stops_before_scan_and_removes_container(sonar, failure):
+    result, calls = sonar(FAIL_TOOL=failure)
+
+    assert result.returncode != 0
+    assert not [c for c in container_calls(calls, "run") if "-d" not in c["args"]]
+    assert len(container_calls(calls, "rm")) == 1
+
+
+def test_container_is_removed_when_the_gate_fails(sonar):
+    FakeSonarApi.gate = "ERROR"
+
+    _, calls = sonar()
+
+    assert len(container_calls(calls, "rm")) == 1
+
+
+def test_missing_token_is_refused_with_guidance(sonar):
+    result, calls = sonar(SONAR_TOKEN="")
+
+    assert result.returncode != 0
+    assert "SONAR_TOKEN" in result.stderr
+    assert calls == []
+
+
+def test_main_branch_is_refused_with_guidance(sonar):
+    git(sonar.repo, "checkout", "main")
+
+    result, calls = sonar()
+
+    assert result.returncode != 0
+    assert "main" in result.stderr
+    assert calls == []
+
+
+def test_token_stays_out_of_arguments_and_output(sonar):
+    FakeSonarApi.gate = "ERROR"
+
+    result, calls = sonar()
+
+    assert TOKEN not in result.stdout + result.stderr
+    assert TOKEN not in json.dumps(calls)
+
+
+def assert_refused_before_any_container(result, calls, *words):
+    assert result.returncode != 0
+    for word in words:
+        assert word in result.stderr.lower()
+    assert calls == []
+
+
+def test_uncommitted_change_is_refused(sonar):
+    (sonar.repo / "sonar-project.properties").write_text("changed\n")
+
+    result, calls = sonar()
+
+    assert_refused_before_any_container(result, calls, "uncommitted", "commit")
+
+
+def test_mixed_changes_are_labelled_as_both(sonar):
+    (sonar.repo / "sonar-project.properties").write_text("changed\n")
+    (sonar.repo / "notes.txt").write_text("scratch\n")
+
+    result, calls = sonar()
+
+    assert_refused_before_any_container(result, calls, "uncommitted and untracked")
+
+
+def test_untracked_file_is_refused(sonar):
+    (sonar.repo / "notes.txt").write_text("scratch\n")
+
+    result, calls = sonar()
+
+    assert_refused_before_any_container(result, calls, "untracked", "commit")
+
+
+def test_branch_missing_latest_origin_main_is_refused(sonar):
+    other = sonar.repo.parent / "other"
+    subprocess.run(
+        ["git", "clone", str(sonar.repo.parent / "origin.git"), str(other)],
+        check=True,
+        capture_output=True,
+    )
+    (other / "newer.txt").write_text("newer\n")
+    git(other, "add", ".")
+    git(other, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-m", "newer")
+    git(other, "push", "origin", "main")
+
+    result, calls = sonar()
+
+    assert_refused_before_any_container(result, calls, "origin/main", "merge")
+
+
+@pytest.mark.parametrize("name", ["branch-sample", "release-sample"])
+def test_long_lived_branch_name_is_refused(sonar, name):
+    git(sonar.repo, "checkout", "-b", name)
+    write_spec(sonar.repo, name)
+
+    result, calls = sonar()
+
+    assert_refused_before_any_container(result, calls, "long-lived", "rename")
+
+
+def test_branch_without_spec_is_refused(sonar):
+    git(sonar.repo, "checkout", "-b", "typo-feature")
+
+    result, calls = sonar()
+
+    assert_refused_before_any_container(result, calls, ".scratch/typo-feature/spec.md")
+
+
+def test_main_command_skips_local_safety_checks(sonar):
+    (sonar.repo / "notes.txt").write_text("scratch\n")
+    git(sonar.repo, "checkout", "-b", "release-1")
+
+    result, _ = sonar("main")
+
+    assert result.returncode == 0, result.stderr

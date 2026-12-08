@@ -27,6 +27,7 @@ configuration, temporary credentials and serialization with those jobs.
 | `recover-host.py`                                                               | Post-login LaunchAgent recovery, suppressed during maintenance                                                                        |
 | `push_configuration.py`                                                         | Shared validation module imported by configuration helpers                                                                            |
 | `verify-backup.py`                                                              | Synthetic recovery drill, also used by recovery CI                                                                                    |
+| `sonar-check.py`                                                                | SonarQube Cloud check: local `scan` and `cleanup`, build server `main` and `prune-merged`; see the SonarQube Cloud reference          |
 | `check-public-config.py`                                                        | Public Terraform example check, also in pre-commit/CI; `--staged` checks the index                                                    |
 | `serve-storybook.mjs`                                                           | Internal static Storybook server for component tests                                                                                  |
 

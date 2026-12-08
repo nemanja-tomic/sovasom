@@ -8,6 +8,8 @@ permissions:
 jobs:
   verify:
     uses: ./.github/workflows/ci.yml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
   publish:
     needs: [verify]
     if: github.ref == 'refs/heads/main'

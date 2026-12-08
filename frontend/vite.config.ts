@@ -8,5 +8,15 @@ export default defineConfig({
     setupFiles: ['./src/test-setup.ts'],
     include: ['src/**/*.test.tsx'],
     restoreMocks: true,
+    coverage: {
+      provider: 'v8',
+      reporter: ['lcov'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/**/*.stories.tsx',
+        'src/**/*.test.tsx',
+        'src/test-setup.ts',
+      ],
+    },
   },
 });

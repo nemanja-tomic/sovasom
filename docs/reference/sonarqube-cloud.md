@@ -1,0 +1,108 @@
+# SonarQube Cloud
+
+Every push to `main` is analysed by the SonarScanner CLI on the build server. The Sonar job in
+[ci.yml](../../.github/workflows/ci.yml) runs only when the release workflow calls it for `main`.
+It generates backend (pytest-cov XML) and frontend (Vitest V8 LCOV) coverage, then runs:
+
+```sh
+uv run --frozen python scripts/sonar-check.py main
+```
+
+The script runs the pinned scanner container image (the version lives only in the script), passes
+`SONAR_TOKEN` through the environment and waits for the quality gate. A failing gate or an
+unreachable SonarQube Cloud fails the job, which blocks publishing and deployment. Rerun the job
+after an outage. `SONAR_HOST_URL` overrides the default `https://sonarcloud.io`. Scanner settings
+are in [sonar-project.properties](../../sonar-project.properties).
+
+## One-time owner setup
+
+1. In SonarQube Cloud, open the project's Administration > Analysis Method and turn off
+   Automatic Analysis. SonarQube Cloud rejects scanner analysis while it is on.
+2. Create a dedicated machine GitHub account and add it to the SonarQube Cloud organization with
+   Execute Analysis. Grant it Administer on this project only.
+3. Generate a user token for that account in SonarQube Cloud and add it as the repository secret
+   `SONAR_TOKEN`.
+4. Confirm `sonar.organization` and `sonar.projectKey` in `sonar-project.properties` match the
+   SonarQube Cloud project.
+
+The first scanner analysis of `main` sets the new-code baseline (`sonar.projectVersion`); new-code
+measures appear from the second analysis. Change the version deliberately to reset it.
+
+## Developer setup
+
+Run the local check before you finish a ticket. It scans your branch as a throwaway SonarQube
+Cloud branch and reports what the build server will report for the same code.
+
+1. Ask an organization owner to add you to the SonarQube Cloud organization with Execute Analysis
+   only. You need no other permission.
+2. In SonarQube Cloud, open My Account > Security and generate a personal token.
+3. Export the token in your shell without saving it in shell history. The prompt below reads it
+   without echoing it and never places it on a command line:
+
+   ```sh
+   read -rs SONAR_TOKEN && export SONAR_TOKEN
+   ```
+
+   Keep the token out of tracked files and the application's `.env`. Put it in your shell profile
+   only if the profile is private to you.
+
+4. Install Docker. The scan runs the pinned scanner image and a disposable PostgreSQL container, so
+   you need no local scanner, Java runtime or database.
+
+## Local workflow
+
+Work on a branch named after the spec's feature slug, with the spec at
+`.scratch/<feature-slug>/spec.md`. Commit your changes, then run:
+
+```sh
+uv run --frozen python scripts/sonar-check.py scan
+```
+
+`scan` is the default command. It runs the backend and frontend coverage suites, scans the branch,
+waits for the quality gate, and prints the gate status, one line per new-code issue and unreviewed
+security hotspot, and a link to the branch in SonarQube Cloud. It exits 0 only when the gate
+passes. A failing test suite stops it before the scan. Rerunning replaces the branch's previous
+analysis.
+
+After the gate passes, set the ticket to `Status: done`, merge the branch into `main`, and delete
+the local branch:
+
+```sh
+git switch main
+git merge <feature-slug>
+uv run --frozen python scripts/sonar-check.py cleanup
+git push
+```
+
+`cleanup` deletes the current branch only after confirming it is merged into `main`. It does not
+touch SonarQube Cloud; the build server deletes merged branches after it scans `main`, and
+unmerged ones expire through the inactive-branch purge. Recreate the branch for the next ticket of
+the same spec.
+
+### Refusals
+
+`scan` refuses to run, with a message that names the next step, in these cases:
+
+| Refusal                                               | What to do                                                                        |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `SONAR_TOKEN` is not set                              | Export the token as described in [Developer setup](#developer-setup).             |
+| You are on `main`                                     | Switch to the spec branch. Unpushed code must not replace the analysis of `main`. |
+| The working tree has uncommitted or untracked changes | Commit or remove them so the scanned code is the code you push.                   |
+| Could not fetch `origin/main`                         | Check the network and the `origin` remote.                                        |
+| The branch lacks the latest `origin/main`             | Merge `origin/main` into the branch.                                              |
+| The branch name starts with `branch-` or `release-`   | Rename it to the spec's feature slug. SonarQube Cloud treats these as long-lived. |
+| No spec at `.scratch/<branch>/spec.md`                | Name the branch exactly after the spec's feature slug.                            |
+
+`cleanup` refuses on `main` or a detached HEAD, and when the branch is not merged into `main`.
+Merge it first, then rerun.
+
+A failed test run (`Test suites failed; not scanning.`), a PostgreSQL container that does not
+start, or an unreachable SonarQube Cloud also stops the check. Fix the cause or, when it is an
+environment problem, ask the developer. Coding agents must stop and ask rather than skip the check.
+
+### Findings and suppressions
+
+Fix findings in the code. Do not change issue or hotspot statuses, and do not add `NOSONAR`
+without explicit approval for that specific line. Raise a suspected false positive with the
+developer, who reviews it in SonarQube Cloud. Statuses set on a branch carry over to `main` for
+issues; a hotspot marked safe on a branch may need a second review on `main`.

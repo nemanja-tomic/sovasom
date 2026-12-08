@@ -90,6 +90,12 @@ full-stack runs and browser diagnostics. Review changed baseline images before a
 Documentation-only work needs link, command-reference and public-example checks rather than browser
 verification.
 
+Before finishing a ticket, pass the Sonar check on your spec branch with
+`uv run --frozen python scripts/sonar-check.py scan`. The build server also scans `main`, and a
+failing quality gate blocks publishing. See the
+[SonarQube Cloud reference](reference/sonarqube-cloud.md) for setup, the `scan` and `cleanup`
+commands, and what each refusal means.
+
 PR verification and main's release verification run backend/PostgreSQL and frontend checks,
 including Storybook and visuals. Full-stack E2E is separate nightly/manual coverage and **does not
 gate deployment**. This repository uses trunk-based development; release fixes go directly to

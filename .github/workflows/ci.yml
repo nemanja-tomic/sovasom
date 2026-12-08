@@ -1,6 +1,9 @@
 name: Verify office application
 on:
   workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: false
   pull_request:
 permissions:
   contents: read
@@ -10,6 +13,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
+        # Keep in step with POSTGRES_IMAGE in scripts/sonar-check.py.
         image: postgres:19.0
         env:
           POSTGRES_DB: office
@@ -51,3 +55,47 @@ jobs:
           -v "$PWD:/work" -w /work/frontend
           mcr.microsoft.com/playwright:v1.65.1-noble
           node node_modules/@playwright/test/cli.js test --config playwright.components.config.ts
+  sonar:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        # Keep in step with POSTGRES_IMAGE in scripts/sonar-check.py.
+        image: postgres:19.0
+        env:
+          POSTGRES_DB: office
+          POSTGRES_USER: office
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U office -d office"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.9"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: npm ci
+        working-directory: frontend
+      - name: Coverage, scan and quality gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          TEST_DATABASE_URL: postgresql+psycopg://office:synthetic-ci-only@127.0.0.1:5432/office
+        run: uv run --frozen python scripts/sonar-check.py main
+      - name: Prune merged SonarQube Cloud branches
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: uv run --frozen python scripts/sonar-check.py prune-merged
