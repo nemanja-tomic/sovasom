@@ -41,6 +41,12 @@ def main():
         raise ValueError("Ports must be integers from 1 to 65535")
     if ports["http_port"] == ports["https_port"]:
         raise ValueError("HTTP and HTTPS host ports must differ")
+    lan_port = values.get("lan_https_port")
+    if lan_port is not None:
+        if type(lan_port) is not int or not 1 <= lan_port <= 65535:
+            raise ValueError("LAN HTTPS port must be an integer from 1 to 65535")
+        if lan_port in (ports["http_port"], ports["https_port"]):
+            raise ValueError("LAN HTTPS port must differ from the HTTP and HTTPS host ports")
     hostname = values["hostname"]
     if not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", hostname):
         raise ValueError("Public hostname required")
@@ -79,6 +85,7 @@ def main():
         f"SITE_ADDRESS={hostname}\nPUBLIC_ORIGIN={origin}\n"
         f"HTTP_PORT={ports['http_port']}\nHTTPS_PORT={ports['https_port']}\n"
         f"TLS_CONFIGURATION={tls_configuration}\n"
+        + (f"LAN_HTTPS_ADDRESS=0.0.0.0\nLAN_HTTPS_PORT={lan_port}\n" if lan_port else "")
         + "".join(f"{field.upper()}={value}\n" for field, value in push.items())
     )
     runtime_file.chmod(0o600)

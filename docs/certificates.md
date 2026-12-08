@@ -17,6 +17,11 @@ the configured host port, which maps to Caddy's container port 443. A nonstandar
 alone does not make HTTP/TLS ACME challenges reachable; use DNS validation or additional public
 80/443 routing.
 
+When local DNS resolves the hostname to the host's LAN address and the router maps a public port to
+a different host port, LAN browsers connect to the public port on the host directly. Set
+`lan_https_port` to `public_https_port` so Docker also publishes Caddy's port 443 there; it must
+differ from `http_port` and `https_port`.
+
 **Fresh DNS-only installation limitation:** the current certificate controller runs its host helper
 from `<root>/current`, which only exists after a release is activated. It cannot issue the first
 certificate on a completely fresh root as-is. Where public 80/443 can be made available, first

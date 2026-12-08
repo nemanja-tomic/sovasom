@@ -246,13 +246,34 @@ def test_invalid_https_ports_block_uploads(operator, port):
 def test_custom_https_mapping_is_uploaded_in_private_setup(operator):
     run, config, setup, log = operator
     values = json.loads(setup.read_text())
-    values.update(https_port=9443, public_https_port=10443)
+    values.update(https_port=9443, public_https_port=10443, lan_https_port=10443)
     setup.write_text(json.dumps(values))
     result = run()
     assert result.returncode == 0, result.stderr
     upload = next(entry for entry in records(log) if "HOST_SETUP_JSON" in entry["args"])
     assert json.loads(upload["payload"])["https_port"] == 9443
     assert json.loads(upload["payload"])["public_https_port"] == 10443
+    assert json.loads(upload["payload"])["lan_https_port"] == 10443
+
+
+@pytest.mark.parametrize(
+    ("lan_port", "message"),
+    [
+        (9443, "must differ"),
+        (80, "must differ"),
+        (0, "lan_https_port must be an integer"),
+        ("10443", "lan_https_port must be an integer"),
+    ],
+)
+def test_invalid_lan_https_port_blocks_uploads(operator, lan_port, message):
+    run, config, setup, log = operator
+    values = json.loads(setup.read_text())
+    values.update(https_port=9443, lan_https_port=lan_port)
+    setup.write_text(json.dumps(values))
+    result = run()
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert not any("set" in entry["args"] for entry in records(log))
 
 
 def test_push_keys_are_uploaded_only_in_private_host_setup(operator, vapid_setup):

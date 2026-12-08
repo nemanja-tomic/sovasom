@@ -212,7 +212,14 @@ def test_recovery_rechecks_maintenance_under_the_host_lock(host):
     assert not log.exists()
 
 
-@pytest.mark.parametrize("ports", [{}, {"https_port": 9443, "public_https_port": 10443}])
+@pytest.mark.parametrize(
+    "ports",
+    [
+        {},
+        {"https_port": 9443, "public_https_port": 10443},
+        {"https_port": 9443, "public_https_port": 10443, "lan_https_port": 10443},
+    ],
+)
 def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path, ports):
     run, root, log = host
     destination = root / "new-host"
@@ -252,6 +259,10 @@ def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path,
     origin = "https://office.example.com" + (f":{port}" if port != 443 else "")
     assert f"PUBLIC_ORIGIN={origin}\n" in runtime
     assert f"HTTPS_PORT={ports.get('https_port', 443)}\n" in runtime
+    if "lan_https_port" in ports:
+        assert f"LAN_HTTPS_ADDRESS=0.0.0.0\nLAN_HTTPS_PORT={ports['lan_https_port']}\n" in runtime
+    else:
+        assert "LAN_HTTPS" not in runtime
 
 
 def test_failed_role_rotation_can_be_retried_with_retained_input(host):

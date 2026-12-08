@@ -57,6 +57,7 @@ Setup never resets existing accounts or rotates an initialized database password
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `http_port`, `https_port`                                | Host ports 80 and 443; integer values 1–65535 and distinct                                              |
 | `public_https_port`                                      | Browser-facing port 443; used in `PUBLIC_ORIGIN`, independently of the host port                        |
+| `lan_https_port`                                         | Unset; additional host HTTPS port on all interfaces for [direct LAN access](../certificates.md)         |
 | `dns_tls`                                                | `false`; `true` selects the externally renewed certificate; see [TLS prerequisites](../certificates.md) |
 | `vapid_public_key`, `vapid_private_key`, `vapid_subject` | Omit all to leave push unconfigured; supply together using [push setup](../push.md)                     |
 

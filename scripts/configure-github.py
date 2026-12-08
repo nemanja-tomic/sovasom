@@ -174,6 +174,7 @@ def prepare(config, non_interactive, parent):
         "http_port",
         "https_port",
         "public_https_port",
+        "lan_https_port",
         "dns_tls",
         *PUSH_FIELDS,
     }:
@@ -192,6 +193,16 @@ def prepare(config, non_interactive, parent):
         raise ConfigurationError("Host setup dns_tls must be a boolean.")
     if setup.get("http_port", 80) == setup.get("https_port", 443):
         raise ConfigurationError("HTTP and HTTPS host ports must differ.")
+    if "lan_https_port" in setup:
+        lan_port = setup["lan_https_port"]
+        if type(lan_port) is not int or not 1 <= lan_port <= 65535:
+            raise ConfigurationError(
+                "Host setup lan_https_port must be an integer from 1 to 65535."
+            )
+        if lan_port in (setup.get("http_port", 80), setup.get("https_port", 443)):
+            raise ConfigurationError(
+                "LAN HTTPS port must differ from the HTTP and HTTPS host ports."
+            )
     recipient = setup.get("backup_recipient", "")
     if not isinstance(recipient, str) or not re.fullmatch(r"age1[a-z0-9]{58}", recipient):
         raise ConfigurationError(
