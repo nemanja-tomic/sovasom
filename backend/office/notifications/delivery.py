@@ -100,9 +100,12 @@ def reconcile_reminders(sessions, now):
             recipients = {}
             for subscription in db.scalars(select(Subscription)):
                 session = db.get(LoginSession, subscription.session_hash)
-                if session and session.account_id != run.runner_id:
-                    if eligible(db, subscription, now, "closing_reminders"):
-                        recipients.setdefault(session.account_id, []).append(subscription)
+                if (
+                    session
+                    and session.account_id != run.runner_id
+                    and eligible(db, subscription, now, "closing_reminders")
+                ):
+                    recipients.setdefault(session.account_id, []).append(subscription)
             for account_id, devices in recipients.items():
                 if db.get(ClosingReminder, (run.id, account_id)):
                     continue
@@ -126,7 +129,7 @@ def reconcile_reminders(sessions, now):
                     )
 
 
-def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
+def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa: C901
     """Claim durably before I/O; abandoned claims become available after one minute."""
     reconcile_reminders(sessions, now)
     for _ in range(limit):
@@ -270,9 +273,9 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):
                 status = 503
             if status in (404, 410):
                 db.delete(subscription)
-            elif 200 <= status < 300 or (400 <= status < 500 and status != 429):
-                job.completed_at = now
-            elif job.attempts >= 5:
+            elif (
+                200 <= status < 300 or (400 <= status < 500 and status != 429) or job.attempts >= 5
+            ):
                 job.completed_at = now
             else:
                 job.due_at = min(job.expires_at, now + timedelta(seconds=2**job.attempts * 5))

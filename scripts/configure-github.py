@@ -81,7 +81,7 @@ def secret_file(config, key, prompt, non_interactive, parent):
     return path, content
 
 
-def prepare(config, non_interactive, parent):
+def prepare(config, non_interactive, parent):  # noqa: C901
     repository = run("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository):
         raise ConfigurationError("Cannot determine GitHub repository from this checkout.")

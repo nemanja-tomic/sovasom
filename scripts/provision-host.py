@@ -15,7 +15,7 @@ from push_configuration import FIELDS as PUSH_FIELDS
 from push_configuration import push_configuration
 
 
-def main():
+def main():  # noqa: C901
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     args = parser.parse_args()

@@ -17,7 +17,7 @@ from sqlalchemy import URL
 REPO = Path(__file__).resolve().parents[1]
 STATE_ROOT = REPO / ".scratch/private/verification"
 BROWSER_EMAIL = "browser@example.com"
-BROWSER_PASSWORD = "synthetic browser password only"
+BROWSER_PASSWORD = "synthetic browser password only"  # noqa: S105
 
 
 def free_port():
@@ -144,8 +144,12 @@ class TestStack:
 
     def create_browser_account(self):
         # Exercise normal application APIs, with no production test endpoint.
+        # The origin is validated as localhost, served by the stack's self-signed certificate.
         with httpx.Client(
-            base_url=self.origin, verify=False, timeout=30, trust_env=False
+            base_url=self.origin,
+            verify=False,  # noqa: S501
+            timeout=30,
+            trust_env=False,
         ) as client:
             token = client.get("/api/auth/csrf").json()["csrf_token"]
             identity = client.post(

@@ -35,7 +35,14 @@ target-version = "py315"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "C90"]
+# Scripts run fixed tools with argument lists; S602 still rejects shell=True.
+ignore = ["S603", "S607"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
 "backend/office/accounts/routes.py" = ["B008"]
+"backend/tests/**" = ["S101", "S105", "S106", "S107", "S108"]
+"scripts/verify-*.py" = ["S101"]

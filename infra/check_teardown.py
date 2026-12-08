@@ -94,7 +94,7 @@ provider "aws" {
         }
         environment.update(
             AWS_ACCESS_KEY_ID="synthetic",
-            AWS_SECRET_ACCESS_KEY="synthetic",
+            AWS_SECRET_ACCESS_KEY="synthetic",  # noqa: S106
             AWS_EC2_METADATA_DISABLED="true",
             AWS_CONFIG_FILE=str(directory / "no-config"),
             AWS_SHARED_CREDENTIALS_FILE=str(directory / "no-credentials"),

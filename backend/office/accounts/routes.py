@@ -38,11 +38,10 @@ def current_session(request: Request, db: Session = Depends(database)) -> LoginS
     account = db.get(Account, session.account_id)
     if not account or not account.enabled:
         raise HTTPException(401, "Please sign in again.")
-    if request.method not in {"GET", "HEAD", "OPTIONS"}:
-        if not secrets.compare_digest(
-            session.csrf_hash, digest(request.cookies.get(CSRF_COOKIE, ""))
-        ):
-            raise HTTPException(403, "Refresh the page and try again.")
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and not secrets.compare_digest(
+        session.csrf_hash, digest(request.cookies.get(CSRF_COOKIE, ""))
+    ):
+        raise HTTPException(403, "Refresh the page and try again.")
     return session
 
 
