@@ -9,7 +9,8 @@ configuration or launcher environment. See the
 
 Install the project Node version and Google Chrome stable. The process launching Codex needs
 `node`/`npx` on PATH and network access for the first pinned-package download. No global MCP
-installation is needed.
+installation is needed. The SonarQube server also needs Docker running and able to pull its pinned
+image.
 
 ## Credentials
 
@@ -44,6 +45,21 @@ collections/environments, not the desktop app. Shared writes require explicit in
 creates no workspace or collection. See
 [Postman's local server setup](https://learning.postman.com/docs/reference/postman-api/postman-mcp-server/postman-mcp-local-server/).
 
+## SonarQube
+
+The `sonarqube` server runs the official `sonarsource/sonarqube-mcp` image, pinned to an exact tag,
+over stdio. It is fixed to this project's SonarQube Cloud organization and project key, so tools
+need no project arguments. It reuses the `SONAR_TOKEN` of the
+[Sonar check](reference/sonarqube-cloud.md#developer-setup); the launcher maps it to the variable
+the image expects, and the token never appears in a container argument.
+
+The server runs read-only with the `issues`, `rules`, `quality-gates`, `security-hotspots`,
+`measures`, `coverage` and `duplications` toolsets, plus the always-on project lookups. It cannot
+change issue or hotspot statuses and does not analyze code. Use it to look up findings, rule
+details and coverage gaps; only `scan` decides whether a ticket is done. If a lookup fails with a
+certificate error, a TLS-inspecting proxy is intercepting the container's traffic; the container
+needs that proxy's root certificate.
+
 ## Check connections
 
 ```sh
@@ -52,10 +68,11 @@ codex mcp get playwright
 codex mcp get chrome_devtools
 codex mcp get github
 codex mcp get postman
+codex mcp get sonarqube
 ```
 
 These inspect configuration. Use `/mcp` in a new session, then exercise a browser navigation or
-read-only service lookup to prove connectivity. Check launcher PATH, project trust, tokens and
+read-only service lookup, such as the project's quality gate status, to prove connectivity. Check launcher PATH, project trust, tokens and
 cold-download startup timeouts when connection fails.
 
 Exact package versions live in the committed configuration. Before updating them, verify upstream

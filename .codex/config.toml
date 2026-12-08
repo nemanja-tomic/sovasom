@@ -22,3 +22,13 @@ command = "npx"
 args = ["--yes", "@postman/postman-mcp-server@2.15.0"]
 env_vars = ["POSTMAN_API_KEY"]
 startup_timeout_sec = 120
+
+# Read-only lookups for the Sonar check. Docker maps SONAR_TOKEN to the server's token variable.
+[mcp_servers.sonarqube]
+command = "sh"
+args = [
+  "-c",
+  "SONARQUBE_TOKEN=\"$SONAR_TOKEN\" exec docker run --init --rm -i -e SONARQUBE_TOKEN -e SONARQUBE_ORG=nemanja-tomic -e SONARQUBE_PROJECT_KEY=nemanja-tomic_sovasom -e SONARQUBE_READ_ONLY=true -e SONARQUBE_TOOLSETS=issues,rules,quality-gates,security-hotspots,measures,coverage,duplications sonarsource/sonarqube-mcp:1.34.0.5518",
+]
+env_vars = ["SONAR_TOKEN"]
+startup_timeout_sec = 120
