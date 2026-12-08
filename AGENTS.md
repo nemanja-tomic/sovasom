@@ -60,7 +60,7 @@ Urgent fixes follow the same flow, using the slug of the spec they fix.
 
 - Before setting a ticket to `Status: done`, run `uv run --frozen python scripts/sonar-check.py scan` on the spec branch. The ticket is done only when it exits 0. If the gate fails, keep fixing and rerun.
 - If the check cannot run (missing `SONAR_TOKEN`, network failure or SonarQube Cloud outage), stop and ask the developer. Do not skip it or retry in a loop.
-- When a Sonar check fails, use the `sonarqube` MCP server to look up the spec branch's findings, rule details and coverage gaps. Only `scan` decides whether a ticket can be done.
+- When a Sonar check fails, use the `sonarqube` MCP server to look up the spec branch's findings, rule details and coverage gaps. Always pass `projectKey` `nemanja-tomic_sovasom` and the spec branch name as `branch`, because the server does not apply its fixed project to every tool. Only `scan` decides whether a ticket can be done.
 - Never change issue or hotspot statuses. Never add `NOSONAR` without the developer's explicit approval for that specific line.
 - If a finding looks like a false positive, stop and explain it to the developer, who decides in SonarQube Cloud.
 - Setup and refusal meanings are in `docs/reference/sonarqube-cloud.md`.

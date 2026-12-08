@@ -58,8 +58,8 @@ The server runs read-only with the `issues`, `rules`, `quality-gates`, `security
 change issue or hotspot statuses and does not analyze code. Use it to look up findings, rule
 details and coverage gaps; only `scan` decides whether a ticket is done. If a lookup fails with a
 certificate error, a TLS-inspecting proxy is intercepting the container's traffic; the container
-needs that proxy's root certificate. Some tools still require a `projectKey` argument; pass
-`nemanja-tomic_sovasom`.
+needs that proxy's root certificate. Some tools still require a `projectKey` argument; the agent instructions
+in [AGENTS.md](../AGENTS.md) tell agents to always pass `nemanja-tomic_sovasom`.
 
 Behind such a proxy, override the server in your user-level `~/.codex/config.toml`. Copy the
 `sonarqube` entry from [.codex/config.toml](../.codex/config.toml), mount the single root
