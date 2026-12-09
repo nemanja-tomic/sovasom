@@ -14,7 +14,7 @@ locked development dependencies and browser binaries:
 uv sync --frozen
 cd frontend
 npm ci
-npx playwright install chromium firefox webkit
+npx playwright install chromium
 cd ..
 ```
 

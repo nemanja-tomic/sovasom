@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import pytest
 from dotenv import set_key
 
+pytestmark = pytest.mark.repo_tooling
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/configure-mcp.py"
 
 

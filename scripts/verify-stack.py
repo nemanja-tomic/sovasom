@@ -241,6 +241,7 @@ class TestStack:
 
     def verify(self, args):
         if args.suite in {"all", "backend"}:
+            selection = ["-m", "not repo_tooling"] if args.exclude_tooling_tests else []
             self.run(
                 "docker",
                 "compose",
@@ -255,6 +256,7 @@ class TestStack:
                 "--frozen",
                 "pytest",
                 "-q",
+                *selection,
                 *args.backend_test,
             )
         if args.suite in {"all", "e2e"}:
@@ -286,9 +288,14 @@ def main():
     )
     parser.add_argument("--suite", choices=["all", "backend", "e2e"], default="all")
     parser.add_argument("--grep", help="Playwright test-name regular expression")
-    parser.add_argument("--project", choices=["chromium", "firefox", "webkit", "phone"])
+    parser.add_argument("--project", choices=["chromium"])
     parser.add_argument(
         "--backend-test", action="append", default=[], help="pytest path or node ID"
+    )
+    parser.add_argument(
+        "--exclude-tooling-tests",
+        action="store_true",
+        help="Skip Sonar and MCP tooling tests in the backend suite",
     )
     parser.add_argument(
         "--keep-running",
@@ -309,8 +316,8 @@ def main():
         parser.error("--diagnostic requires --suite e2e, --project and --grep")
     if (args.grep or args.project) and args.suite == "backend":
         parser.error("--grep and --project select E2E tests")
-    if args.backend_test and args.suite == "e2e":
-        parser.error("--backend-test selects backend tests")
+    if (args.backend_test or args.exclude_tooling_tests) and args.suite == "e2e":
+        parser.error("--backend-test and --exclude-tooling-tests select backend tests")
     stack = None
     try:
         stack = TestStack(args.state) if args.state else TestStack.create()

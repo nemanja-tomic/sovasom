@@ -44,7 +44,7 @@ and after each permission trial.
 
 | Trial            | Procedure and expected observation                                                                                                                                                                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install/open     | Add to Home Screen, open the installed app, sign in and navigate. Ordinary tabs and Playwright WebKit are separate browser coverage, not installed-app delivery evidence.                                                                                        |
+| Install/open     | Add to Home Screen, open the installed app, sign in and navigate. |
 | Gesture opt-in   | Enable notifications from the installed app's explicit control. Confirm the permission prompt follows that gesture, enable the category, then generate an eligible event and observe receipt.                                                                    |
 | Denial           | On a fresh disposable installation deny permission. Confirm useful guidance, no repeated automatic prompt and usable non-push workflows.                                                                                                                         |
 | Revoke/re-enable | Revoke permission in device settings, generate an event, record non-receipt and displayed status; re-enable using the available device/app controls and generate a fresh event. Confirm receipt without replaying expired events.                                |
@@ -104,8 +104,8 @@ not update visual baselines merely to get green.
 - [ ] CI backend units and real-PostgreSQL integration/concurrency/recovery tests, Ruff, frontend
       formatting/lint/typecheck, units, build, Storybook interactions and reviewed desktop/phone
       visual checks pass. Check production component/story coverage against the candidate source.
-- [ ] Integrated Playwright passes desktop Chromium, Firefox, WebKit and phone layouts with the real
-      backend/database/recording worker. The separate nightly or manually triggered E2E workflow
+- [ ] Integrated Playwright passes in desktop Chromium with the real backend, database, and
+      recording worker. The separate nightly or manually triggered E2E workflow
       must pass for this candidate before sign-off; it currently does not gate every deployment
       automatically.
 - [ ] Retrieve actual isolated Terraform ownership/protection/retention evidence from

@@ -136,10 +136,6 @@ test('an unused run expires and the office can announce the next run', async ({
   page,
 }) => {
   test.setTimeout(100_000);
-  test.skip(
-    test.info().project.name !== 'chromium',
-    'Exercise the one-minute worker expiry once in Chromium.',
-  );
   await signIn(page);
   await page.goto('/runs/announce');
   await page.getByLabel('Custom minutes (1–180)').fill('1');
@@ -669,11 +665,7 @@ test('an office administrator cancels another runner’s shopping run', async ({
 
 test('an edited deadline automatically closes a populated run for shopping', async ({
   page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name !== 'chromium',
-    'Exercise the one-minute deadline once in Chromium.',
-  );
+}) => {
   test.setTimeout(100_000);
   await signIn(page);
   const item = await page.evaluate(async () => {

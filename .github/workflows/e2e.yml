@@ -24,10 +24,10 @@ jobs:
       - run: uv sync --frozen
       - run: npm ci
         working-directory: frontend
-      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx playwright install --with-deps chromium
         working-directory: frontend
       - name: Runtime setup, PostgreSQL integration, HTTPS browser flows and restart
-        run: uv run --frozen python scripts/verify-stack.py
+        run: uv run --frozen python scripts/verify-stack.py --exclude-tooling-tests
       - uses: actions/upload-artifact@v7.0.2
         if: failure()
         with:

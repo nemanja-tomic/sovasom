@@ -13,6 +13,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+pytestmark = pytest.mark.repo_tooling
+
 REPO = Path(__file__).resolve().parents[2]
 TOKEN = "synthetic-sonar-token-0123456789"
 PROJECT = "example-org_example-project"

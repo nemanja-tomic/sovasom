@@ -85,7 +85,7 @@ def test_focused_backend_run_reuses_stack_and_preserves_it_until_explicit_stop(h
     command = json.loads(log.read_text().splitlines()[0])
     assert command["tool"] == "docker"
     assert command["project"] == "office-test-012345abcdef"
-    assert command["args"][-1] == "backend/tests/test_menus.py"
+    assert command["args"][-3:] == ["pytest", "-q", "backend/tests/test_menus.py"]
     assert (root / "stack.json").exists()
     result = run("stop", "--state", str(root))
     assert result.returncode == 0, result.stderr
@@ -103,6 +103,21 @@ def test_focused_backend_run_reuses_stack_and_preserves_it_until_explicit_stop(h
     assert len(log.read_text().splitlines()) == 2
 
 
+def test_excluding_tooling_keeps_browser_and_restart_checks(harness):
+    run, root, log = harness
+    result = run("run", "--state", str(root), "--exclude-tooling-tests")
+    assert result.returncode == 0, result.stderr
+
+    backend, browser, save, restart, ready, restore = map(json.loads, log.read_text().splitlines())
+    assert backend["tool"] == "docker"
+    assert backend["args"][-4:] == ["pytest", "-q", "-m", "not repo_tooling"]
+    assert browser["tool"] == save["tool"] == restore["tool"] == "npm"
+    assert browser["args"][-2:] == ["--grep-invert", "service restart"]
+    assert save["args"][-2:] == restore["args"][-2:] == ["--grep", "service restart"]
+    assert restart["args"] == ["compose", "restart", "db", "backend"]
+    assert ready["args"] == ["compose", "up", "-d", "--wait", "backend", "web", "worker"]
+
+
 def test_failed_diagnostic_retains_process_output_artifact_locations_and_stack(harness):
     run, root, log = harness
     result = run(
@@ -113,7 +128,7 @@ def test_failed_diagnostic_retains_process_output_artifact_locations_and_stack(h
         "e2e",
         "--diagnostic",
         "--project",
-        "firefox",
+        "chromium",
         "--grep",
         "a colleague can sign in",
         SYNTHETIC_EXIT="7",
@@ -124,7 +139,7 @@ def test_failed_diagnostic_retains_process_output_artifact_locations_and_stack(h
     assert "--trace=on" in command["args"]
     assert "--workers=1" in command["args"]
     assert "--retries=0" in command["args"]
-    assert "firefox" in command["args"]
+    assert "chromium" in command["args"]
     directory = root / "diagnostics" / command["run"]
     output = (directory / "browser.log").read_text()
     assert "synthetic browser stdout" in output

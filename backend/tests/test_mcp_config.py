@@ -2,6 +2,10 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.repo_tooling
+
 ROOT = Path(__file__).resolve().parents[2]
 
 

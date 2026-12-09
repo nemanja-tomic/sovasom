@@ -11,6 +11,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from test_sonar_check import REPO, TOKEN
 
+pytestmark = pytest.mark.repo_tooling
+
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Synthetic",
     "GIT_AUTHOR_EMAIL": "synthetic@example.com",

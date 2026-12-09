@@ -68,7 +68,7 @@ For one failing browser workflow, capture process launch/crash output and traces
 the run:
 
 ```sh
-uv run --frozen python scripts/verify-stack.py run --state REPLACE_WITH_STATE_DIRECTORY --suite e2e --project firefox --grep 'maintained menus.*denied writes' --diagnostic
+uv run --frozen python scripts/verify-stack.py run --state REPLACE_WITH_STATE_DIRECTORY --suite e2e --project chromium --grep 'maintained menus.*denied writes' --diagnostic
 ```
 
 Diagnostic mode requires a browser project and test expression. It disables retries, uses one
