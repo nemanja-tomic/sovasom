@@ -81,6 +81,7 @@ if status['projectStatus']['status'] != 'OK':
                 "COMMAND_LOG": str(log),
                 "SONAR_TOKEN": TOKEN,
                 "SONAR_HOST_URL": api,
+                "TEST_DATABASE_URL": "postgresql://synthetic@localhost/test",
                 **env,
             },
             capture_output=True,

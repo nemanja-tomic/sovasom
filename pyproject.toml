@@ -35,6 +35,16 @@ entrypoint = "office.main:app"
 pythonpath = ["backend"]
 testpaths = ["backend/tests"]
 
+[tool.coverage.run]
+# Keep the repository prefix in the XML when different directories contain the same filename.
+source = ["."]
+relative_files = true
+patch = ["subprocess"]
+
+[tool.coverage.report]
+include = ["backend/office/*", "scripts/*"]
+include_namespace_packages = true
+
 [tool.ruff]
 target-version = "py315"
 line-length = 100

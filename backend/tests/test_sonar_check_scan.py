@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -99,9 +98,7 @@ def git(repo, *args):
 @pytest.fixture
 def sonar(tmp_path, api):
     repo = tmp_path / "repo"
-    (repo / "scripts").mkdir(parents=True)
-    (repo / "frontend").mkdir()
-    shutil.copy(REPO / "scripts/sonar-check.py", repo / "scripts")
+    (repo / "frontend").mkdir(parents=True)
     (repo / "sonar-project.properties").write_text(f"sonar.projectKey={PROJECT}\n")
     git(repo, "init", "-b", "main")
     git(repo, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "add", ".")
@@ -141,9 +138,22 @@ if status['projectStatus']['status'] != 'OK':
 """,
     )
 
+    # Exercise the tracked script with a scratch checkout so coverage measures its real path.
+    entry_point = """
+import runpy
+import sys
+from pathlib import Path
+
+sys.argv.pop(0)
+main = runpy.run_path(sys.argv[0])["main"]
+main.__globals__["REPO"] = Path.cwd()
+main()
+"""
+
     def run(*args, **env):
         result = subprocess.run(
-            [sys.executable, str(repo / "scripts/sonar-check.py"), *args],
+            [sys.executable, "-c", entry_point, str(REPO / "scripts/sonar-check.py"), *args],
+            cwd=repo,
             env={
                 **os.environ,
                 "PATH": str(tools) + os.pathsep + os.environ["PATH"],
@@ -350,3 +360,27 @@ def test_main_command_skips_local_safety_checks(sonar):
     result, _ = sonar("main")
 
     assert result.returncode == 0, result.stderr
+
+
+def test_main_starts_disposable_postgres_when_no_test_database_is_supplied(sonar):
+    result, calls = sonar("main", TEST_DATABASE_URL="")
+
+    assert result.returncode == 0, result.stderr
+    postgres, scanner = container_calls(calls, "run")
+    assert "-d" in postgres["args"]
+    assert "-Dsonar.qualitygate.wait=true" in scanner["args"]
+    backend = next(call for call in calls if call["tool"] == "uv")
+    assert backend["database_url"].startswith("postgresql+psycopg://")
+    assert len(container_calls(calls, "rm")) == 1
+
+
+def test_backend_suite_runs_with_disposable_postgres_without_sonar_token(sonar):
+    result, calls = sonar("test-backend", SONAR_TOKEN="", TEST_DATABASE_URL="")
+
+    assert result.returncode == 0, result.stderr
+    (postgres,) = container_calls(calls, "run")
+    assert "-d" in postgres["args"]
+    backend = next(call for call in calls if call["tool"] == "uv")
+    assert backend["args"] == ["run", "--frozen", "pytest"]
+    assert backend["database_url"].startswith("postgresql+psycopg://")
+    assert len(container_calls(calls, "rm")) == 1

@@ -18,29 +18,32 @@ REPO = Path(__file__).resolve().parents[1]
 # The only place the scanner version is defined; the build server calls this script.
 SCANNER_IMAGE = "sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0"
 DEFAULT_HOST = "https://sonarcloud.io"
-# Keep in step with the postgres service image in .github/workflows/ci.yml.
 POSTGRES_IMAGE = "postgres:19.0"
 SCANNER_GATE_MARKER = "QUALITY GATE STATUS"
 PAGE_SIZE = 500
 
 
-def run(command, cwd=REPO, env=None):
-    return subprocess.run(command, cwd=cwd, env=env, check=False).returncode == 0
+def run(command, cwd=None, env=None):
+    return subprocess.run(command, cwd=cwd or REPO, env=env, check=False).returncode == 0
 
 
-def coverage_reports(env=None):
-    # The build server job provides TEST_DATABASE_URL, which the suites inherit.
-    backend = [
-        "uv",
-        "run",
-        "--frozen",
-        "pytest",
-        "--cov=backend/office",
-        "--cov=scripts",
-        "--cov-report=xml:coverage.xml",
-    ]
-    frontend = ["npm", "run", "test", "--", "--coverage"]
-    return run(backend, env=env) and run(frontend, REPO / "frontend", env=env)
+def backend_tests(*args, database_url=None):
+    database = contextlib.nullcontext(database_url) if database_url else disposable_postgres()
+    with database as url:
+        if url is None:
+            print("Could not start the disposable PostgreSQL container.", file=sys.stderr)
+            return False
+        env = {**os.environ, "TEST_DATABASE_URL": url}
+        return run(["uv", "run", "--frozen", "pytest", *args], env=env)
+
+
+def test_backend_command():
+    return int(not backend_tests())
+
+
+def coverage_reports(database_url=None):
+    backend = backend_tests("--cov", "--cov-report=xml:coverage.xml", database_url=database_url)
+    return backend and run(["npm", "run", "test", "--", "--coverage"], REPO / "frontend")
 
 
 def require_token(guidance):
@@ -85,7 +88,7 @@ def main_command():
     if not require_token("Export the SonarQube Cloud token."):
         return 1
     host = sonar_host()
-    if not coverage_reports():
+    if not coverage_reports(os.environ.get("TEST_DATABASE_URL")):
         print("Test suites failed; not scanning.", file=sys.stderr)
         return 1
     if not scan(host)[0]:
@@ -141,11 +144,12 @@ def disposable_postgres():
                 "-e",
                 "POSTGRES_USER=office",
                 "-e",
-                f"POSTGRES_PASSWORD={password}",
+                "POSTGRES_PASSWORD",
                 "-p",
                 f"127.0.0.1:{port}:5432",
                 POSTGRES_IMAGE,
-            ]
+            ],
+            env={**os.environ, "POSTGRES_PASSWORD": password},
         )
         ready = started and wait_for_postgres(name)
         yield (f"postgresql+psycopg://office:{password}@127.0.0.1:{port}/office" if ready else None)
@@ -261,13 +265,9 @@ def scan_command():
         return 1
     host = sonar_host()
     key = project_key()
-    with disposable_postgres() as database_url:
-        if database_url is None:
-            print("Could not start the disposable PostgreSQL container.", file=sys.stderr)
-            return 1
-        if not coverage_reports({**os.environ, "TEST_DATABASE_URL": database_url}):
-            print("Test suites failed; not scanning.", file=sys.stderr)
-            return 1
+    if not coverage_reports():
+        print("Test suites failed; not scanning.", file=sys.stderr)
+        return 1
     scanned, reached_gate = scan(host, [f"-Dsonar.branch.name={branch}"])
     # A failed gate still fails the scanner; any other failure leaves no fresh result to read.
     if not scanned and not reached_gate:
@@ -349,12 +349,14 @@ def main():
     commands.add_parser("main", help="Scan main with coverage and wait for the quality gate")
     commands.add_parser("prune-merged", help="Delete SonarQube Cloud branches merged into main")
     commands.add_parser("cleanup", help="Delete the current local branch once merged into main")
+    commands.add_parser("test-backend", help="Run backend tests against disposable PostgreSQL")
     arguments = parser.parse_args()
     handlers = {
         "scan": scan_command,
         "main": main_command,
         "prune-merged": prune_merged_command,
         "cleanup": cleanup_command,
+        "test-backend": test_backend_command,
     }
     sys.exit(handlers[arguments.command or "scan"]())
 
