@@ -37,9 +37,10 @@ Cloud branch and reports what the build server will report for the same code.
    only. You need no other permission.
 2. In SonarQube Cloud, open My Account > Security and generate a personal token.
 3. Put the token in the ignored `.env` as `SONAR_TOKEN` and run
-   `uv run --frozen python scripts/configure-mcp.py`, which exports it from your `.zshrc` (see
-   [Optional MCP tools](../mcp.md#credentials)). Open a new terminal afterwards so agents inherit it.
-   Never put it in tracked files. To use it in one shell only, run
+   `uv run --frozen python scripts/configure-mcp.py` for zsh, or add `--windows` for the Windows
+   user environment. Open a new terminal afterwards so agents inherit it. See
+   [Optional MCP tools](../mcp.md#credentials). Never put it in tracked files.
+   To use it in one zsh session only, run
    `read -rs SONAR_TOKEN && export SONAR_TOKEN`, which reads it without echoing it or saving it in
    shell history.
 

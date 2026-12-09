@@ -16,7 +16,19 @@ image.
 
 Browser tools need no service tokens. For GitHub/Postman, put your personal `GITHUB_PAT_TOKEN` and
 `POSTMAN_API_KEY` in ignored `.env`. Add your `SONAR_TOKEN` there too so agents can run the
-[Sonar check](reference/sonarqube-cloud.md#developer-setup). Then run:
+[Sonar check](reference/sonarqube-cloud.md#developer-setup).
+
+On native Windows, run from the repository root in PowerShell:
+
+```powershell
+uv run --frozen python scripts/configure-mcp.py --windows
+```
+
+The script saves the tokens as Windows user environment variables. Windows stores these values in
+plaintext under your user account. Fully quit and relaunch Codex Desktop, or start Codex CLI from
+a new terminal. If your launcher still has the old environment, sign out of Windows and back in.
+
+For zsh, run:
 
 ```sh
 uv run --frozen python scripts/configure-mcp.py

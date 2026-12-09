@@ -1,9 +1,11 @@
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from dotenv import set_key
@@ -18,6 +20,30 @@ def configure_mcp(config, profile, **kwargs):
         text=True,
         **kwargs,
     )
+
+
+def test_windows_setup_passes_only_literal_tokens_over_stdin(monkeypatch, tmp_path):
+    script = runpy.run_path(str(SCRIPT))
+    config = tmp_path / ".env"
+    tokens = {
+        "GITHUB_PAT_TOKEN": "synthetic-${UNCHANGED}",
+        "POSTMAN_API_KEY": 'synthetic "postman"; # literal',
+        "SONAR_TOKEN": "synthetic-sonar",
+    }
+    for key, value in {**tokens, "DATABASE_PASSWORD": "private-db-password"}.items():
+        set_key(config, key, value)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--env-file", str(config), "--windows"])
+    monkeypatch.setitem(script["main"].__globals__, "os", SimpleNamespace(name="nt"))
+
+    def run(command, *, input, text, capture_output):
+        assert command[0] == "powershell.exe"
+        assert all(value not in " ".join(command) for value in tokens.values())
+        assert json.loads(input) == tokens
+        assert text and capture_output
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    script["main"]()
 
 
 def test_mcp_setup_preserves_shell_settings_and_safely_exports_literal_tokens(tmp_path):

@@ -1,8 +1,10 @@
-"""Install MCP and Sonar token exports from .env into your zsh startup file."""
+"""Install MCP and Sonar tokens from .env for your user account."""
 
 import argparse
+import json
 import os
 import shlex
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -14,13 +16,36 @@ KEYS = ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY", "SONAR_TOKEN")
 PLACEHOLDERS = {"your-github-token", "your-postman-key", "your-sonar-token"}
 
 
-def updated_profile(content, values):
-    exports = []
+def validated_tokens(values):
+    tokens = {}
     for key in KEYS:
         value = values.get(key)
-        if not value or value in PLACEHOLDERS or "\n" in value or "\r" in value:
+        if not value or value in PLACEHOLDERS or any(char in value for char in "\r\n\0"):
             raise ValueError(f"Set {key} to a real, single-line token in the environment file.")
-        exports.append(f"export {key}={shlex.quote(value)}")
+        tokens[key] = value
+    return tokens
+
+
+def install_windows_tokens(tokens):
+    command = """
+        $ErrorActionPreference = 'Stop'
+        $tokens = ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
+        foreach ($token in $tokens.PSObject.Properties) {
+            [Environment]::SetEnvironmentVariable($token.Name, $token.Value, 'User')
+        }
+    """
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        input=json.dumps(tokens),
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode:
+        raise ValueError("Could not save Windows user environment variables.")
+
+
+def updated_profile(content, tokens):
+    exports = [f"export {key}={shlex.quote(value)}" for key, value in tokens.items()]
     block = "\n".join([START, *exports, END, ""])
     lines = content.splitlines(keepends=True)
     starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == START]
@@ -37,17 +62,26 @@ def main():
     repository = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, default=repository / ".env")
-    parser.add_argument(
-        "--zshrc", type=Path, default=Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc"
-    )
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument("--windows", action="store_true", help="set Windows user variables")
+    destination.add_argument("--zshrc", type=Path, help="override the zsh startup file")
     args = parser.parse_args()
     try:
         config = args.env_file.expanduser().resolve()
         if not config.is_file():
             raise ValueError("Copy .env.example to .env and fill in the tokens first.")
-        profile = args.zshrc.expanduser().resolve()
+        tokens = validated_tokens(dotenv_values(config, interpolate=False))
+        if args.windows:
+            if os.name != "nt":
+                raise ValueError("--windows requires native Windows Python.")
+            install_windows_tokens(tokens)
+            print("Saved MCP tokens as Windows user environment variables.")
+            print("Fully quit and relaunch Codex from a fresh terminal or the Start menu.")
+            return
+        default_profile = Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc"
+        profile = (args.zshrc or default_profile).expanduser().resolve()
         original = profile.read_text() if profile.exists() else ""
-        updated = updated_profile(original, dotenv_values(config, interpolate=False))
+        updated = updated_profile(original, tokens)
         config.chmod(0o600)
         if updated != original:
             temporary = None
