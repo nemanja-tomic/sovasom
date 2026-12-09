@@ -1,6 +1,6 @@
 # 07: Repair the main quality gate
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: None
 
