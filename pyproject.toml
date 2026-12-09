@@ -41,6 +41,10 @@ source = ["."]
 relative_files = true
 patch = ["subprocess"]
 
+[tool.coverage.paths]
+# CLI tests run an identical script in a disposable checkout under the pytest cache.
+scripts = ["scripts", ".pytest_cache/sonar-check-*/scripts"]
+
 [tool.coverage.report]
 include = ["backend/office/*", "scripts/*"]
 include_namespace_packages = true

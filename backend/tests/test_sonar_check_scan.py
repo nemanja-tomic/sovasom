@@ -2,8 +2,10 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -96,9 +98,19 @@ def git(repo, *args):
 
 
 @pytest.fixture
-def sonar(tmp_path, api):
-    repo = tmp_path / "repo"
-    (repo / "frontend").mkdir(parents=True)
+def scan_checkout():
+    cache = REPO / ".pytest_cache"
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="sonar-check-", dir=cache) as checkout:
+        yield Path(checkout)
+
+
+@pytest.fixture
+def sonar(tmp_path, api, scan_checkout):
+    repo = scan_checkout
+    (repo / "scripts").mkdir()
+    (repo / "frontend").mkdir()
+    shutil.copyfile(REPO / "scripts/sonar-check.py", repo / "scripts/sonar-check.py")
     (repo / "sonar-project.properties").write_text(f"sonar.projectKey={PROJECT}\n")
     git(repo, "init", "-b", "main")
     git(repo, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "add", ".")
@@ -138,21 +150,9 @@ if status['projectStatus']['status'] != 'OK':
 """,
     )
 
-    # Exercise the tracked script with a scratch checkout so coverage measures its real path.
-    entry_point = """
-import runpy
-import sys
-from pathlib import Path
-
-sys.argv.pop(0)
-main = runpy.run_path(sys.argv[0])["main"]
-main.__globals__["REPO"] = Path.cwd()
-main()
-"""
-
     def run(*args, **env):
         result = subprocess.run(
-            [sys.executable, "-c", entry_point, str(REPO / "scripts/sonar-check.py"), *args],
+            [sys.executable, str(repo / "scripts/sonar-check.py"), *args],
             cwd=repo,
             env={
                 **os.environ,
@@ -170,6 +170,7 @@ main()
         return result, calls
 
     run.repo = repo
+    run.origin = origin
     return run
 
 
@@ -319,9 +320,9 @@ def test_untracked_file_is_refused(sonar):
 
 
 def test_branch_missing_latest_origin_main_is_refused(sonar):
-    other = sonar.repo.parent / "other"
+    other = sonar.origin.parent / "other"
     subprocess.run(
-        ["git", "clone", str(sonar.repo.parent / "origin.git"), str(other)],
+        ["git", "clone", str(sonar.origin), str(other)],
         check=True,
         capture_output=True,
     )
@@ -384,3 +385,13 @@ def test_backend_suite_runs_with_disposable_postgres_without_sonar_token(sonar):
     assert backend["args"] == ["run", "--frozen", "pytest"]
     assert backend["database_url"].startswith("postgresql+psycopg://")
     assert len(container_calls(calls, "rm")) == 1
+
+
+@pytest.mark.parametrize("command", ["main", "test-backend"])
+def test_ci_commands_stop_and_clean_up_when_postgres_fails(sonar, command):
+    result, calls = sonar(command, FAIL_TOOL="postgres", TEST_DATABASE_URL="")
+
+    assert result.returncode != 0
+    assert "Could not start the disposable PostgreSQL container" in result.stderr
+    assert [call["args"][0] for call in calls if call["tool"] == "docker"] == ["run", "rm"]
+    assert all(call["tool"] == "docker" for call in calls)

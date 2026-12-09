@@ -23,8 +23,8 @@ SCANNER_GATE_MARKER = "QUALITY GATE STATUS"
 PAGE_SIZE = 500
 
 
-def run(command, cwd=None, env=None):
-    return subprocess.run(command, cwd=cwd or REPO, env=env, check=False).returncode == 0
+def run(command, cwd=REPO, env=None):
+    return subprocess.run(command, cwd=cwd, env=env, check=False).returncode == 0
 
 
 def backend_tests(*args, database_url=None):
