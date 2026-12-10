@@ -2,13 +2,33 @@
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
+
+
+def test_windows_npm_runs_through_node_without_a_command_shell(tmp_path, monkeypatch):
+    npm_command = runpy.run_path(str(REPO / "scripts/verify-stack.py"))["npm_command"]
+    install = tmp_path / "Node installation"
+    cli = install / "node_modules/npm/bin/npm-cli.js"
+    cli.parent.mkdir(parents=True)
+    cli.touch()
+    node = str(install / "node.exe")
+    launcher = str(install / "npm.cmd")
+    monkeypatch.setitem(npm_command.__globals__, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setitem(
+        npm_command.__globals__,
+        "shutil",
+        SimpleNamespace(which={"node.exe": node, "npm.cmd": launcher}.get),
+    )
+
+    assert npm_command() == [node, str(cli)]
 
 
 @pytest.fixture

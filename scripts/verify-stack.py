@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -24,6 +25,21 @@ def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def npm_command():
+    if sys.platform != "win32":
+        return ["npm"]
+
+    node = shutil.which("node.exe")
+    launcher = shutil.which("npm.cmd")
+    if node and launcher:
+        # Keep Playwright arguments out of cmd.exe, including regex metacharacters.
+        cli = Path(launcher).with_name("node_modules") / "npm/bin/npm-cli.js"
+        if cli.is_file():
+            return [node, str(cli)]
+
+    raise FileNotFoundError("Install the project Node.js version with npm available on PATH.")
 
 
 class TestStack:
@@ -198,7 +214,7 @@ class TestStack:
     def browser(self, args, extra=()):
         run_id = uuid.uuid4().hex
         self.env["PLAYWRIGHT_RUN_ID"] = run_id
-        command = ["npm", "run", "test:e2e", "--", *extra]
+        command = [*npm_command(), "run", "test:e2e", "--", *extra]
         if args.grep:
             command.extend(["--grep", args.grep])
         if args.project:

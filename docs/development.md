@@ -18,8 +18,10 @@ npx playwright install chromium
 cd ..
 ```
 
-`npm ci` installs the repository's pre-commit hook. It blocks commits on public configuration
-checks, frontend formatting/lint/type checking and backend Ruff. See
+`npm ci` installs the repository's pre-commit hook. If you installed dependencies with lifecycle
+scripts disabled, run `npm --prefix frontend run prepare` from the repository root to enable it.
+Use `git config --get core.hooksPath` to verify that it prints `.husky/_`. The hook blocks commits
+on public configuration checks, frontend formatting, lint and type checks, and backend Ruff. See
 [toolchain notes](dependency-versions.md) for version provenance. On networks with TLS inspection,
 apply the optional
 [corporate CA setup](../infra/local-setup/README.md#2-save-corporate-certificates-in-zsh-when-required).

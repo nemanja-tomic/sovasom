@@ -27,3 +27,4 @@ Maintain Storybook stories for every frontend component, including its relevant 
 
 - Run Storybook tests, unit tests, and visual regression tests covering the affected components and workflows.
 - Update component stories alongside behavior changes. Review visual differences before accepting updated regression baselines.
+- When changing a user-facing workflow, update and run the affected Playwright scenarios. Prefer accessible role and name locators when they identify the control clearly. Add a `data-testid` when the test needs a stable identifier and an accessible locator would be ambiguous or brittle. Treat existing test IDs as test contracts. Update their consumers in the same change when an ID is renamed, removed, or moved to another screen.
