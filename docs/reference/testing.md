@@ -3,6 +3,8 @@
 Return to [development](../development.md#checks-before-finishing). Run commands from the repository
 root unless a block changes directory. Install the development dependencies first.
 
+For manual scenarios, smoke checks, and Playwright coverage, see the [application test plan](../test-plan.md).
+
 ## Suites and release policy
 
 Run normal frontend/Ruff checks from [development](../development.md#checks-before-finishing). For
