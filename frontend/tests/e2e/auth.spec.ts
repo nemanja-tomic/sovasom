@@ -33,7 +33,7 @@ test('a colleague can sign in, reload and sign out', async ({
     page.getByRole('heading', { name: 'No active run' }),
   ).toBeVisible();
   await expect(
-    page.getByRole('button', { name: /announce a 15-minute run/i }),
+    page.getByRole('link', { name: 'Announce a run', exact: true }),
   ).toBeVisible();
   const cookies = await context.cookies();
   const session = cookies.find(

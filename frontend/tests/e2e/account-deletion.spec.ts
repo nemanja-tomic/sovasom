@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { announceRun } from './announce-run';
 
 async function signIn(page: Page, email: string, password: string) {
   await page.getByLabel('Email', { exact: true }).fill(email);
@@ -67,14 +68,13 @@ test('account deletion ends sessions and anonymizes shared history', async ({
     const activePath = `${origin}/api/office/runs/active`;
     const active = page.locator('.active-run');
     await page.getByRole('link', { name: 'Office runs', exact: true }).click();
-    await page
-      .getByRole('button', { name: 'Announce a 15-minute run' })
-      .click();
+    await announceRun(page);
     await expect(active).toBeVisible();
     const sharedRun = await (await page.request.get(activePath)).json();
     activeId = sharedRun.id;
     await member.reload();
     const request = member.getByRole('region', { name: 'Your request' });
+    await request.getByRole('link', { name: 'Choose items' }).click();
     await request
       .getByRole('combobox', { name: 'Item', exact: true })
       .selectOption({ label: item });
@@ -85,10 +85,12 @@ test('account deletion ends sessions and anonymizes shared history', async ({
       request.getByText('Submitted request', { exact: true }),
     ).toBeVisible();
     await active.getByRole('button', { name: 'Close requests now' }).click();
-    await active.getByRole('button', { name: 'Everything collected' }).click();
-    await expect(
-      page.getByRole('heading', { name: 'No active run' }),
-    ).toBeVisible();
+    await page
+      .getByRole('region', { name: 'Shopping list' })
+      .getByRole('button', { name: 'Everything collected' })
+      .click();
+    const details = page.getByRole('region', { name: 'Run details' });
+    await expect(details.getByText('Collected', { exact: true })).toBeVisible();
     const sharedPath = `${origin}/api/office/runs/${sharedRun.id}`;
     const before = await (await page.request.get(sharedPath)).json();
     expect(before.requests[0]).toMatchObject({
@@ -98,19 +100,17 @@ test('account deletion ends sessions and anonymizes shared history', async ({
 
     await page.getByRole('link', { name: 'Run history', exact: true }).click();
     const history = page.getByRole('region', { name: 'Run history' });
-    const retained = history.locator('.terminal-run').filter({
-      has: page.locator(`a[href="?run=${sharedRun.id}"]`),
-    });
-    await retained.getByRole('button', { name: 'Show details' }).click();
-    await retained
-      .getByText('Deletion test colleague’s request', { exact: true })
-      .click();
-    await expect(retained.getByText(note, { exact: true })).toBeVisible();
+    const sharedRunLink = history.locator(`a[href="/runs/${sharedRun.id}"]`);
+    await sharedRunLink.click();
+    await expect(
+      details.getByRole('heading', {
+        name: 'Deletion test colleague’s request',
+      }),
+    ).toBeVisible();
+    await expect(details.getByText(note, { exact: true })).toBeVisible();
 
     await member.reload();
-    await member
-      .getByRole('button', { name: 'Announce a 15-minute run' })
-      .click();
+    await announceRun(member);
     await expect(member.locator('.active-run')).toBeVisible();
     const runnerRun = await (await page.request.get(activePath)).json();
     activeId = runnerRun.id;
@@ -130,10 +130,11 @@ test('account deletion ends sessions and anonymizes shared history', async ({
     await expect(page.getByText('Account permanently deleted.')).toBeVisible();
     await expect(card).toHaveCount(0);
     await page.getByRole('link', { name: 'Run history', exact: true }).click();
+    await sharedRunLink.click();
     await expect(
-      retained.getByText('Deleted colleague’s request', { exact: true }),
+      details.getByRole('heading', { name: 'Deleted colleague’s request' }),
     ).toBeVisible();
-    await expect(retained.getByText(note, { exact: true })).toHaveCount(0);
+    await expect(details.getByText(note, { exact: true })).toHaveCount(0);
 
     for (const device of [member, secondDevice]) {
       expect((await device.request.get(activePath)).status()).toBe(401);
@@ -142,9 +143,10 @@ test('account deletion ends sessions and anonymizes shared history', async ({
         device.getByRole('button', { name: 'Sign in', exact: true }),
       ).toBeVisible();
     }
-    await page.goto(`${origin}/?run=${runnerRun.id}`);
+    await page.getByRole('link', { name: 'Run history', exact: true }).click();
+    await history.locator(`a[href="/runs/${runnerRun.id}"]`).click();
     await expect(
-      page.getByText('Deleted colleague', { exact: false }).first(),
+      details.getByText('Runner: Deleted colleague', { exact: true }),
     ).toBeVisible();
     expect(
       await (

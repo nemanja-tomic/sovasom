@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { announceRun } from './announce-run';
 
 test('administrator hands off a credential and manages office membership across devices', async ({
   page,
@@ -214,14 +215,13 @@ test('administrator hands off a credential and manages office membership across 
       if (!response.ok) throw new Error('Unable to create synthetic menu item');
     }, item);
     await page.getByRole('link', { name: 'Office runs', exact: true }).click();
-    await page
-      .getByRole('button', { name: 'Announce a 15-minute run' })
-      .click();
+    await announceRun(page);
     const active = page.locator('.active-run');
     await expect(active).toBeVisible();
     await trackActiveRun();
     const request = colleague.getByRole('region', { name: 'Your request' });
     async function submitRequest() {
+      await request.getByRole('link', { name: 'Choose items' }).click();
       await request
         .getByRole('combobox', { name: 'Item', exact: true })
         .selectOption({ label: item });
@@ -268,18 +268,21 @@ test('administrator hands off a credential and manages office membership across 
     await submitRequest();
     await removeAndRestore();
     await expect(
-      request.getByRole('button', { name: 'Add line' }),
+      request.getByRole('link', { name: 'Choose items' }),
     ).toBeVisible();
     await expect(
       request.getByText('Submitted request', { exact: true }),
     ).toHaveCount(0);
     await submitRequest();
     await active.getByRole('button', { name: 'Close requests now' }).click();
-    const shopping = active.getByRole('region', { name: 'Shopping list' });
+    const shopping = page.getByRole('region', { name: 'Shopping list' });
     await expect(
       shopping.locator('summary').filter({ hasText: `1 × ${item}` }),
     ).toBeVisible();
     await removeAndRestore();
+    await page
+      .getByRole('link', { name: 'Runner’s list', exact: true })
+      .click();
     await page.reload();
     await expect(
       shopping.locator('summary').filter({ hasText: `1 × ${item}` }),
@@ -288,13 +291,13 @@ test('administrator hands off a credential and manages office membership across 
       .getByRole('button', { name: 'Everything collected' })
       .click();
     await expect(
-      page.getByRole('heading', { name: 'No active run' }),
+      page
+        .getByRole('region', { name: 'Run details' })
+        .getByText('Collected', { exact: true }),
     ).toBeVisible();
 
     await colleague.reload();
-    await colleague
-      .getByRole('button', { name: 'Announce a 15-minute run' })
-      .click();
+    await announceRun(colleague);
     await expect(colleague.locator('.active-run')).toBeVisible();
     const runnerRunId = await trackActiveRun();
     await colleague.getByRole('link', { name: 'Account', exact: true }).click();
@@ -313,10 +316,13 @@ test('administrator hands off a credential and manages office membership across 
     await page.reload();
     await expect(permissions.getByText('Office access ended')).toBeVisible();
     await page.getByRole('link', { name: 'Run history', exact: true }).click();
+    await page
+      .getByRole('region', { name: 'Run history' })
+      .locator(`a[href="/runs/${runnerRunId}"]`)
+      .click();
     await expect(
       page
-        .getByRole('region', { name: 'Run history' })
-        .locator(`.terminal-run:has(a[href="?run=${runnerRunId}"])`)
+        .getByRole('region', { name: 'Run details' })
         .getByText("The runner's office membership ended.", { exact: false }),
     ).toBeVisible();
   } finally {
