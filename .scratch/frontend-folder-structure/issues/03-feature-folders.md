@@ -15,7 +15,7 @@ The entry HTML and test setup still resolve. Features import only from shared, d
 
 **Blocked by:** 02.
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Files moved with `git mv` only; no renames or behaviour changes; no barrel files
 - [ ] Imports use the `@/` alias; the app builds and the dev server starts

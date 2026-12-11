@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `@/` alias resolves in type checking, Vite, Vitest and Storybook
-- [ ] Story, test, coverage, ESLint and Prettier globs match nested folders
-- [ ] Unit tests, `check-types`, ESLint, Prettier and the Storybook build pass with the same test and story counts as before
-- [ ] Work is on the `frontend-folder-structure` branch
+- [x] `@/` alias resolves in type checking, Vite, Vitest and Storybook
+- [x] Story, test, coverage, ESLint and Prettier globs match nested folders
+- [x] Unit tests, `check-types`, ESLint, Prettier and the Storybook build pass with the same test and story counts as before
+- [x] Work is on the `frontend-folder-structure` branch

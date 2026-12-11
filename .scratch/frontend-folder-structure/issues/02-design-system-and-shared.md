@@ -4,7 +4,7 @@
 
 **Blocked by:** 01.
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Files moved with `git mv` only; no renames of components or exports; no barrel files
 - [ ] All imports of moved code updated

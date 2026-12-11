@@ -4,7 +4,7 @@
 
 **Blocked by:** 03.
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Convention section added to `frontend/AGENTS.md`
 - [ ] Unit tests, `check-types`, ESLint, Prettier and the Storybook build pass; dev server and Storybook start

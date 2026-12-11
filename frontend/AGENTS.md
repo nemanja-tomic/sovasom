@@ -23,6 +23,14 @@ Build the frontend from the project's design system. Reuse its components, token
 
 Maintain Storybook stories for every frontend component, including its relevant states and variants.
 
+## Folder structure
+
+- Group source under `src/` by feature, with a folder per component. Keep the component's stories, unit tests, visual specs and screenshot baselines in that folder.
+- Put app-wide helpers in `src/shared/` and design-system tokens and primitives in `src/design-system/`.
+- Import directly through the `@/` alias, never through barrel files.
+- Features import from `shared` and `design-system`. Import from another feature only when one genuinely composes the other.
+- Keep end-to-end specs in the top-level `e2e/` folder.
+
 ## Testing
 
 - Run Storybook tests, unit tests, and visual regression tests covering the affected components and workflows.

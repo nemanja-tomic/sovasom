@@ -211,8 +211,10 @@ def test_new_stack_uses_trusted_certificate_only_when_a_ca_exists(tmp_path, monk
     data = tmp_path / "data"
     monkeypatch.setenv("LOCAL_TLS_DATA_DIR", str(data))
     if with_ca:
-        ensure_ca = runpy.run_path(str(REPO / "scripts/local-tls.py"))["ensure_ca"]
-        ensure_ca(data, datetime.now(UTC))
+        module = runpy.run_path(str(REPO / "scripts/local-tls.py"))
+        ca_cert, _ = module["ensure_ca"](data, datetime.now(UTC))
+        # configure only wires a CA that the installer has marked as trusted.
+        (data / "trusted").write_text(module["_fingerprint"](ca_cert))
     stack_class.create.__globals__["STATE_ROOT"] = tmp_path / "state"
 
     stack = stack_class.create()

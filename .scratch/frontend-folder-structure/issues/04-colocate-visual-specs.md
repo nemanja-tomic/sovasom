@@ -4,7 +4,7 @@
 
 **Blocked by:** 03.
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Specs and baselines moved with `git mv`; baselines are byte-identical and names unchanged
 - [ ] Playwright config discovers every spec and resolves each baseline path (run against Storybook locally; platform-only pixel differences are expected, since baselines are verified in the Linux container by CI)

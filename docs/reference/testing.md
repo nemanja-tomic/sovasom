@@ -29,6 +29,10 @@ backend tests with `uv run --frozen pytest`.
 
 ## Storybook and visual baselines
 
+Component Playwright specs (`*.spec.ts`) sit beside the feature component they cover, and their
+baselines live in a `__screenshots__/<project>/` folder next to each spec. The generic all-stories
+spec and its baselines live in `frontend/src/visual/`. End-to-end specs stay in `frontend/tests/e2e`.
+
 Visual baselines use the pinned Linux browser image to keep fonts/rendering consistent with CI:
 
 ```sh
