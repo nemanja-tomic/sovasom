@@ -2,6 +2,20 @@ name: Release to the Mac mini
 on:
   push:
     branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'docker/**'
+      - 'scripts/**'
+      - 'Dockerfile.*'
+      - 'Caddyfile'
+      - 'alembic.ini'
+      - 'compose.release.yaml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.python-version'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/ci.yml'
   workflow_dispatch:
 permissions:
   contents: read
