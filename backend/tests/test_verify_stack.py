@@ -5,10 +5,12 @@ import os
 import runpy
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from dotenv import dotenv_values
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -38,6 +40,7 @@ def harness(tmp_path):
     (checkout / "frontend").mkdir()
     entrypoint = checkout / "scripts/verify-stack.py"
     entrypoint.write_text((REPO / "scripts/verify-stack.py").read_text())
+    (checkout / "scripts/local-tls.py").write_text((REPO / "scripts/local-tls.py").read_text())
     (checkout / "scripts/setup.py").write_text("raise SystemExit(23)\n")
     root = tmp_path / "state"
     root.mkdir(mode=0o700)
@@ -200,3 +203,20 @@ def test_setup_failure_cleans_only_ephemeral_stacks_and_keeps_recovery_state(
     assert (directory / "stack.json").exists() is retained
     assert (directory / "stopped.json").exists() is not retained
     assert commands.exists() is not retained
+
+
+@pytest.mark.parametrize("with_ca", [False, True])
+def test_new_stack_uses_trusted_certificate_only_when_a_ca_exists(tmp_path, monkeypatch, with_ca):
+    stack_class = runpy.run_path(str(REPO / "scripts/verify-stack.py"))["TestStack"]
+    data = tmp_path / "data"
+    monkeypatch.setenv("LOCAL_TLS_DATA_DIR", str(data))
+    if with_ca:
+        ensure_ca = runpy.run_path(str(REPO / "scripts/local-tls.py"))["ensure_ca"]
+        ensure_ca(data, datetime.now(UTC))
+    stack_class.create.__globals__["STATE_ROOT"] = tmp_path / "state"
+
+    stack = stack_class.create()
+
+    values = dotenv_values(stack.config)
+    assert ("TLS_CONFIGURATION" in values) is with_ca
+    assert (values.get("LOCAL_TLS_CERT_DIR") == str(data / "site")) is with_ca

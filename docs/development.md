@@ -51,8 +51,75 @@ docker compose up -d --build backend web worker
 
 The images contain the application source/build; editing the checkout does not hot-reload this
 Compose installation. Data and Caddy keys survive `stop` and `down`; do not delete volumes
-containing data you need. Local HTTPS uses Caddy's development CA: accept the warning in each test
-browser or trust that local CA.
+containing data you need. Local HTTPS uses Caddy's development CA unless you
+[trust a local CA](#trusted-local-https).
+
+### Trusted local HTTPS
+
+On macOS or WSL2 (see [WSL2](#wsl2)), run once:
+
+```sh
+uv run --frozen python scripts/local-tls.py install
+docker compose up -d web
+```
+
+The command creates a development CA (5 years) in `~/Library/Application Support/office-local-tls`,
+readable only by you. The CA is restricted by name constraints to `localhost`, `127.0.0.1` and
+`::1`. It is trusted in your login keychain for your user only, so no administrator password is
+needed (macOS asks for your login password). It then issues a `localhost` certificate (365 days,
+renewed when missing or within 30 days of expiry) and writes `TLS_CONFIGURATION` and
+`LOCAL_TLS_CERT_DIR` to `.env`. Only the certificate and its key are mounted into Caddy. Run
+`install` again to renew; it never re-runs setup. Once trusted, Chrome and Safari open
+`https://localhost:8443` without a warning.
+
+Check the current state with `uv run --frozen python scripts/local-tls.py status`. It reports
+whether the CA exists, whether your login keychain trusts it, and when the CA and the `localhost`
+certificate expire. It succeeds when no CA exists and changes nothing.
+
+To revert, run `uv run --frozen python scripts/local-tls.py uninstall`, then
+`docker compose up -d web`. It removes only this CA's trust entry from your login keychain, deletes
+the CA, its key and the `localhost` certificate, and removes the TLS settings from `.env`. Stacks
+then serve Caddy's internal certificate again. Running it when nothing is installed succeeds
+without changes.
+
+If trusting fails or you decline the confirmation, `install` exits non-zero, removes any CA files
+it just created and leaves the TLS settings unset, so stacks keep Caddy's internal certificate.
+`uninstall` exits non-zero and keeps the files when removing the trust entry fails, so you can
+retry it.
+
+Once a trusted CA exists, `scripts/setup.py` and `scripts/verify-stack.py` run
+`scripts/local-tls.py configure`. It reissues the `localhost` certificate when needed and writes
+the same settings into each new stack's `.env`, so disposable stacks are trusted automatically.
+It never creates the CA or changes trust, and without a trusted CA (as on the build server) it
+unsets `TLS_CONFIGURATION` and `LOCAL_TLS_CERT_DIR`.
+
+Set `LOCAL_TLS_DATA_DIR` to store the CA and certificate somewhere other than the default data
+directory, for example for an isolated test run.
+
+#### WSL2
+
+Inside WSL2 the same `install`, `status` and `uninstall` commands trust the CA in your Windows
+user's root certificate store, which Chrome and Edge on Windows use. WSL2 is detected from the
+`WSL_DISTRO_NAME` or `WSL_INTEROP` environment variable. The CA and its key stay in your Linux
+home (`~/.local/share/office-local-tls`) with owner-only permissions; only the public CA
+certificate is passed to Windows.
+
+`install` runs `certutil.exe -user -addstore Root <Windows path>`, where `wslpath` converts the
+path. The `-user` store needs no administrator password, and the machine store is never used.
+Windows shows a security warning dialog asking you to confirm the new root certificate; choose
+**Yes**. `status` checks the store with `certutil.exe -user -verifystore Root <SHA-1 hash>` and
+`uninstall` removes only this CA with `certutil.exe -user -delstore Root <SHA-1 hash>`.
+
+If WSL interop is unavailable, or you decline the dialog, the command prints the `certutil.exe
+-user` command to run in a Windows terminal, changes no files and exits non-zero; this includes
+`status` and `uninstall` when no CA exists. For `install`, the printed command uses the Windows
+path of `ca.pem` from `wslpath -w` when available; otherwise copy `ca.pem` from the data
+directory to a Windows folder and run `certutil.exe -user -addstore Root <path to the copy>`. Stacks keep Caddy's internal certificate
+until trust succeeds.
+
+Native Linux is not supported yet: `install` exits non-zero. If trust is blocked, for example by
+device management, `install` exits non-zero and stacks keep Caddy's internal certificate, where
+you accept the warning in each browser.
 
 ## Find the code
 
@@ -112,8 +179,8 @@ uv run --frozen python scripts/verify-stack.py start
 ```
 
 It prints a private state directory and `browser-account.json` with the local URL and synthetic
-administrator/menu-maintainer credentials. Open that URL in Playwright MCP, accept its localhost
-certificate, and exercise the changed workflow. For console/network investigation, reproduce in
+administrator/menu-maintainer credentials. Open that URL in Playwright MCP (it shows no warning once the
+[local CA is trusted](#trusted-local-https)), and exercise the changed workflow. For console/network investigation, reproduce in
 Chrome DevTools MCP's separate browser.
 
 Use the printed directory in place of `REPLACE_WITH_STATE_DIRECTORY`:

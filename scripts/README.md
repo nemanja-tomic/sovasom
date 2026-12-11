@@ -10,7 +10,8 @@ Run supported commands from the repository root through `uv run --frozen python`
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `setup.py`                  | First local Compose initialization; existing/unknown databases require the backup controller, not an internal flag bypass           |
 | `verify-stack.py`           | Disposable full-stack verification; `start`, `run`, `stop` support interactive/focused work                                         |
-| `configure-mcp.py`          | Optional MCP tokens in a managed zsh block or Windows user environment with `--windows`; formerly `onboard.py`                       |
+| `local-tls.py`              | Optional trusted local HTTPS: `install` creates and trusts a per-user `localhost` CA on macOS or WSL2 and configures `.env`         |
+| `configure-mcp.py`          | Optional MCP tokens in a managed zsh block or Windows user environment with `--windows`; formerly `onboard.py`                      |
 | `configure-github.py`       | Operator upload of Terraform-derived settings and private inputs; `--non-interactive --check` validates saved inputs without upload |
 | `configure-corporate-ca.sh` | Optional workstation certificate settings; run with Bash as described in the operator workstation guide                             |
 

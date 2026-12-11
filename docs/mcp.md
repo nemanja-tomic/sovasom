@@ -47,8 +47,9 @@ automatically sourced. The committed GitHub server uses the hosted
 ## Browser tools
 
 Use the [disposable test stack](development.md#browser-and-integration-work). Playwright and Chrome
-DevTools open separate visible browser profiles; sign in again when switching tools. Accept the
-stack's localhost certificate or trust its local CA. Keep certificate validation enabled.
+DevTools open separate visible browser profiles; sign in again when switching tools. Trust the
+[local CA](development.md#trusted-local-https) once, and new disposable stacks open in both browsers
+without a certificate warning. Keep certificate validation enabled.
 
 ## Postman
 

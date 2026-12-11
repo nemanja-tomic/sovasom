@@ -26,7 +26,12 @@ characters) in `.env`, then run:
 uv run --frozen python scripts/setup.py
 ```
 
-Open **https://localhost:8443**, accept the local development certificate and sign in. Setup removes
+Optional on macOS: run `uv run --frozen python scripts/local-tls.py install` once, then
+`docker compose up -d web`, so browsers trust the local certificate for your user only (no
+administrator password). See [trusted local HTTPS](docs/development.md#trusted-local-https).
+
+Open **https://localhost:8443** and sign in. Without the trusted CA, accept the local development
+certificate warning. Setup removes
 the initial account fields after success. Keep the database password; ordinary restarts use
 `docker compose up -d`.
 

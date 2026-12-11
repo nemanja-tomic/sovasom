@@ -19,6 +19,16 @@ def main():
     if not path.is_file():
         parser.error("Environment file not found. Copy .env.example to .env and set credentials.")
     path.chmod(0o600)
+    subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("local-tls.py")),
+            "configure",
+            "--env-file",
+            str(path),
+        ],
+        check=True,
+    )
     values = {
         key: value
         for key, value in dotenv_values(path, interpolate=False).items()

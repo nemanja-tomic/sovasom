@@ -109,6 +109,16 @@ class TestStack:
             set_key(config, key, value)
         values = dotenv_values(config)
         set_key(config, "HTTPS_PORT", values["PUBLIC_ORIGIN"].rsplit(":", 1)[1])
+        subprocess.run(
+            [
+                sys.executable,
+                str(REPO / "scripts/local-tls.py"),
+                "configure",
+                "--env-file",
+                str(config),
+            ],
+            check=True,
+        )
         state = root / "stack.json"
         state.touch(mode=0o600)
         state.write_text(
