@@ -11,6 +11,7 @@ export default [
       'storybook-static/**',
       'test-results/**',
       'playwright-report/**',
+      'coverage/**',
     ],
   },
   js.configs.recommended,
