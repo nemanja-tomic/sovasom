@@ -140,6 +140,13 @@ def sonar_host():
     return os.environ.get("SONAR_HOST_URL") or DEFAULT_HOST
 
 
+def corporate_ca_bundle():
+    """Return the absolute path of the exported CA bundle, or None when none is exported."""
+    # Docker rejects a relative bind-mount source.
+    bundle = os.environ.get("SSL_CERT_FILE")
+    return os.path.abspath(bundle) if bundle else None
+
+
 def scanner_command(host, arguments):
     # Environment pass-through keeps the token out of the command line.
     command = [
@@ -153,7 +160,7 @@ def scanner_command(host, arguments):
         "-v",
         f"{REPO}:/usr/src",
     ]
-    bundle = os.environ.get("SSL_CERT_FILE")
+    bundle = corporate_ca_bundle()
     if not bundle:
         return [*command, SCANNER_IMAGE, *arguments]
     # Behind a TLS-inspecting proxy the scanner must trust the CA bundle the developer exports.
@@ -279,7 +286,7 @@ def wait_for_postgres(name, attempts=60):
 
 def tls_context():
     """Return the TLS context for SonarQube Cloud requests; None keeps urllib's default."""
-    bundle = os.environ.get("SSL_CERT_FILE")
+    bundle = corporate_ca_bundle()
     if not bundle:
         return None
     context = ssl.create_default_context(cafile=bundle)
@@ -373,10 +380,28 @@ def preflight_failure(host):
     # Without --all, npm ls ignores missing transitive packages.
     if not run(["npm", "ls", "--all"], REPO / "frontend", stdout=subprocess.DEVNULL):
         return (
-            "Frontend dependencies do not match package-lock.json. "
-            "Run npm ci in frontend/, then rerun."
+            "Frontend dependencies do not match package.json "
+            "(missing, extraneous or invalid packages). Run npm ci in frontend/, then rerun."
         )
-    return sonar_connection_failure(host)
+    return corporate_ca_failure() or sonar_connection_failure(host)
+
+
+def corporate_ca_failure():
+    bundle = corporate_ca_bundle()
+    if not bundle:
+        return None
+    if not os.path.isfile(bundle):
+        return (
+            f"SSL_CERT_FILE points to {bundle}, which is not a file. "
+            "Export the path of your organization's PEM CA bundle."
+        )
+    # Docker splits the --mount value on commas.
+    if "," in bundle:
+        return (
+            f"The SSL_CERT_FILE path {bundle} contains a comma, which Docker cannot mount. "
+            "Move or link the bundle to a path without commas and export that path."
+        )
+    return None
 
 
 def sonar_connection_failure(host):
@@ -388,6 +413,9 @@ def sonar_connection_failure(host):
         valid = False
     except OSError as error:
         return unreachable(host, error)
+    except ValueError:
+        # A proxy sign-in or block page answers with HTML instead of the API's JSON.
+        return unreachable(host, "the response was not JSON, so a proxy may have answered")
     if not valid:
         return (
             f"SONAR_TOKEN is not valid for {host}. Generate a new token "

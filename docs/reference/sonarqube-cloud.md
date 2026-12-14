@@ -59,6 +59,10 @@ The scanner prints `Trusting <n> certificates from SSL_CERT_FILE.`, then uses th
 longer connect (60 s) and response (300 s) timeouts. You need no manual Docker commands. When
 `SSL_CERT_FILE` is unset, as on the build server, the scanner command is unchanged.
 
+A relative `SSL_CERT_FILE` is resolved against the directory you run the script from. `scan`
+refuses before any test suite runs when the path is not a file or contains a comma, which
+Docker's `--mount` option cannot take.
+
 If the scan still times out or reports a certificate error, check that `SSL_CERT_FILE` points to a
 readable PEM bundle that includes the proxy's root CA. Setting `javax.net.ssl.trustStore` through
 `SONAR_SCANNER_OPTS` does not work; the scanner uses its own truststore settings.
@@ -78,19 +82,27 @@ uv run --frozen python scripts/sonar-check.py scan
 ```
 
 `scan` is the default command. After the [refusals](#refusals) it checks, in seconds, that the
-frontend dependencies match `package-lock.json` (`npm ls --all`) and that SonarQube Cloud is
-reachable and accepts the token. It then runs the frontend coverage suite, then the backend
-coverage suite in parallel through pytest-xdist, scans the branch, waits for the quality gate, and
-prints the gate status, one line per new-code issue and unreviewed security hotspot, and a link to
-the branch in SonarQube Cloud. It exits 0 only when the gate passes. A failing test suite stops it
-before the scan, and a failing frontend suite also skips the backend suite. Rerunning replaces the
-branch's previous analysis.
+installed frontend packages satisfy `package.json` (`npm ls --all` finds no missing, extraneous or
+invalid packages), that any `SSL_CERT_FILE` can be mounted, and that SonarQube Cloud is reachable
+and accepts the token. It then runs the frontend coverage suite, then the backend coverage suite
+in parallel through pytest-xdist, scans the branch, waits for the quality gate, and prints the gate
+status, one line per new-code issue and unreviewed security hotspot, and a link to the branch in
+SonarQube Cloud. It exits 0 only when the gate passes. A failing test suite stops it before the
+scan, and a failing frontend suite also skips the backend suite. Rerunning replaces the branch's
+previous analysis.
 
 When both suites pass, `scan` records the commit and a checksum of each coverage report in the
 ignored `coverage/sonar-check.json`. A rerun on the same commit, for example after a scanner or
 network failure, skips both suites, reuses the reports and prints
 `Reusing coverage reports from the passing run on commit <sha>.` A new commit, a changed report
 or a failed suite run makes the next `scan` run both suites again. `main` always runs both suites.
+
+The reuse check sees only the commit and the reports, not ignored files such as `node_modules` or
+`.env`. After changing those, delete the record to force both suites to run:
+
+```sh
+rm -f coverage/sonar-check.json
+```
 
 After the gate passes, set the ticket to `Status: done`, merge the branch into `main`, and delete
 the local branch:
@@ -111,25 +123,27 @@ the same spec.
 
 `scan` refuses to run, with a message that names the next step, in these cases:
 
-| Refusal                                                | What to do                                                                                                  |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `SONAR_TOKEN` is not set                               | Export the token as described in [Developer setup](#developer-setup).                                       |
-| You are on `main`                                      | Switch to the spec branch. Unpushed code must not replace the analysis of `main`.                           |
-| The working tree has uncommitted or untracked changes  | Commit or remove them so the scanned code is the code you push.                                             |
-| Could not fetch `origin/main`                          | Check the network and the `origin` remote.                                                                  |
-| The branch lacks the latest `origin/main`              | Merge `origin/main` into the branch.                                                                        |
-| The branch name starts with `branch-` or `release-`    | Rename it to the spec's feature slug. SonarQube Cloud treats these as long-lived.                           |
-| No spec at `.scratch/<branch>/spec.md`                 | Name the branch exactly after the spec's feature slug.                                                      |
-| Frontend dependencies do not match `package-lock.json` | Run `npm ci` in `frontend/`.                                                                                |
-| Could not reach SonarQube Cloud                        | Check the network, `SONAR_HOST_URL` and, behind a proxy, [`SSL_CERT_FILE`](#behind-a-tls-inspecting-proxy). |
-| `SONAR_TOKEN` is not valid                             | Generate a new token as described in [Developer setup](#developer-setup) and export it.                     |
+| Refusal                                               | What to do                                                                                                  |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `SONAR_TOKEN` is not set                              | Export the token as described in [Developer setup](#developer-setup).                                       |
+| You are on `main`                                     | Switch to the spec branch. Unpushed code must not replace the analysis of `main`.                           |
+| The working tree has uncommitted or untracked changes | Commit or remove them so the scanned code is the code you push.                                             |
+| Could not fetch `origin/main`                         | Check the network and the `origin` remote.                                                                  |
+| The branch lacks the latest `origin/main`             | Merge `origin/main` into the branch.                                                                        |
+| The branch name starts with `branch-` or `release-`   | Rename it to the spec's feature slug. SonarQube Cloud treats these as long-lived.                           |
+| No spec at `.scratch/<branch>/spec.md`                | Name the branch exactly after the spec's feature slug.                                                      |
+| Frontend dependencies do not match `package.json`     | Run `npm ci` in `frontend/`.                                                                                |
+| `SSL_CERT_FILE` is not a file or contains a comma     | Export the path of a readable PEM bundle without commas.                                                    |
+| Could not reach SonarQube Cloud                       | Check the network, `SONAR_HOST_URL` and, behind a proxy, [`SSL_CERT_FILE`](#behind-a-tls-inspecting-proxy). |
+| `SONAR_TOKEN` is not valid                            | Generate a new token as described in [Developer setup](#developer-setup) and export it.                     |
 
 `cleanup` refuses on `main` or a detached HEAD, and when the branch is not merged into `main`.
 Merge it first, then rerun.
 
 A failed test run (`Test suites failed; not scanning.`), a PostgreSQL container that does not
 start, or SonarQube Cloud becoming unreachable during the scan also stops the check. Fix the cause
-or, when it is an environment problem, ask the developer. Coding agents must stop and ask rather than skip the check.
+or, when it is an environment problem, ask the developer. Coding agents must stop and ask rather
+than skip the check.
 
 ### Scan fails with a missing blob
 

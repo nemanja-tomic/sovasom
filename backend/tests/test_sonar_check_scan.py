@@ -34,6 +34,7 @@ class FakeSonarApi(BaseHTTPRequestHandler):
     requests = []
     issue_pages = 1
     token_valid = True
+    validate_body = None
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -68,6 +69,8 @@ class FakeSonarApi(BaseHTTPRequestHandler):
             },
         }
         body = json.dumps(bodies.get(url.path, {})).encode()
+        if url.path == VALIDATE and type(self).validate_body is not None:
+            body = type(self).validate_body
         self.send_response(200)
         self.end_headers()
         self.wfile.write(body)
@@ -81,6 +84,7 @@ def api():
     FakeSonarApi.gate = "OK"
     FakeSonarApi.issue_pages = 1
     FakeSonarApi.token_valid = True
+    FakeSonarApi.validate_body = None
     FakeSonarApi.requests = []
     server = HTTPServer(("127.0.0.1", 0), FakeSonarApi)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -352,6 +356,40 @@ def test_scanner_trusts_the_corporate_ca_bundle(sonar, proxied_api):
     assert TOKEN not in json.dumps(calls)
 
 
+def test_relative_corporate_ca_bundle_is_mounted_by_absolute_path(sonar, proxied_api):
+    host, bundle = proxied_api
+
+    result, calls = sonar(SONAR_HOST_URL=host, SSL_CERT_FILE=os.path.relpath(bundle, sonar.repo))
+
+    assert result.returncode == 0, result.stderr
+    scanner = scanner_call(calls)
+    assert f"source={bundle}" in scanner[scanner.index("--mount") + 1].split(",")
+
+
+def test_missing_corporate_ca_bundle_stops_before_any_suite(sonar, tmp_path):
+    missing = tmp_path / "missing-ca.pem"
+
+    result, calls = sonar(SSL_CERT_FILE=str(missing))
+
+    assert result.returncode != 0
+    assert f"SSL_CERT_FILE points to {missing}, which is not a file" in result.stderr
+    assert suite_calls(calls) == []
+    assert container_calls(calls, "run") == []
+
+
+def test_corporate_ca_bundle_path_with_a_comma_stops_before_any_suite(sonar, proxied_api):
+    host, bundle = proxied_api
+    renamed = bundle.with_name("inspection,ca.pem")
+    bundle.rename(renamed)
+
+    result, calls = sonar(SONAR_HOST_URL=host, SSL_CERT_FILE=str(renamed))
+
+    assert result.returncode != 0
+    assert "contains a comma" in result.stderr
+    assert suite_calls(calls) == []
+    assert container_calls(calls, "run") == []
+
+
 def test_results_are_read_through_a_proxy_ca_that_strict_checks_reject(sonar, proxied_api):
     host, bundle = proxied_api
 
@@ -547,6 +585,8 @@ def test_missing_frontend_dependencies_stop_before_any_suite(sonar):
     result, calls = sonar(FAIL_TOOL="npm-ls")
 
     assert result.returncode != 0
+    assert "do not match package.json" in result.stderr
+    assert "package-lock.json" not in result.stderr
     assert "npm ci" in result.stderr
     assert suite_calls(calls) == []
     assert container_calls(calls, "run") == []
@@ -557,6 +597,19 @@ def test_unreachable_sonarqube_cloud_stops_before_any_suite(sonar):
 
     assert result.returncode != 0
     assert "Could not reach SonarQube Cloud at http://127.0.0.1:9" in result.stderr
+    assert suite_calls(calls) == []
+    assert container_calls(calls, "run") == []
+
+
+def test_non_json_response_from_a_proxy_stops_before_any_suite(sonar, api):
+    FakeSonarApi.validate_body = b"<html><body>Proxy sign-in</body></html>"
+
+    result, calls = sonar()
+
+    assert result.returncode != 0
+    assert f"Could not reach SonarQube Cloud at {api}" in result.stderr
+    assert "not JSON" in result.stderr
+    assert "Traceback" not in result.stderr
     assert suite_calls(calls) == []
     assert container_calls(calls, "run") == []
 
