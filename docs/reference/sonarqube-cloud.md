@@ -77,11 +77,20 @@ Work on a branch named after the spec's feature slug, with the spec at
 uv run --frozen python scripts/sonar-check.py scan
 ```
 
-`scan` is the default command. It runs the backend and frontend coverage suites, with the backend
-suite in parallel through pytest-xdist, scans the branch, waits for the quality gate, and prints
-the gate status, one line per new-code issue and unreviewed security hotspot, and a link to the
-branch in SonarQube Cloud. It exits 0 only when the gate passes. A failing test suite stops it before the scan. Rerunning replaces the branch's previous
-analysis.
+`scan` is the default command. After the [refusals](#refusals) it checks, in seconds, that the
+frontend dependencies match `package-lock.json` (`npm ls --all`) and that SonarQube Cloud is
+reachable and accepts the token. It then runs the frontend coverage suite, then the backend
+coverage suite in parallel through pytest-xdist, scans the branch, waits for the quality gate, and
+prints the gate status, one line per new-code issue and unreviewed security hotspot, and a link to
+the branch in SonarQube Cloud. It exits 0 only when the gate passes. A failing test suite stops it
+before the scan, and a failing frontend suite also skips the backend suite. Rerunning replaces the
+branch's previous analysis.
+
+When both suites pass, `scan` records the commit and a checksum of each coverage report in the
+ignored `coverage/sonar-check.json`. A rerun on the same commit, for example after a scanner or
+network failure, skips both suites, reuses the reports and prints
+`Reusing coverage reports from the passing run on commit <sha>.` A new commit, a changed report
+or a failed suite run makes the next `scan` run both suites again. `main` always runs both suites.
 
 After the gate passes, set the ticket to `Status: done`, merge the branch into `main`, and delete
 the local branch:
@@ -102,22 +111,25 @@ the same spec.
 
 `scan` refuses to run, with a message that names the next step, in these cases:
 
-| Refusal                                               | What to do                                                                        |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `SONAR_TOKEN` is not set                              | Export the token as described in [Developer setup](#developer-setup).             |
-| You are on `main`                                     | Switch to the spec branch. Unpushed code must not replace the analysis of `main`. |
-| The working tree has uncommitted or untracked changes | Commit or remove them so the scanned code is the code you push.                   |
-| Could not fetch `origin/main`                         | Check the network and the `origin` remote.                                        |
-| The branch lacks the latest `origin/main`             | Merge `origin/main` into the branch.                                              |
-| The branch name starts with `branch-` or `release-`   | Rename it to the spec's feature slug. SonarQube Cloud treats these as long-lived. |
-| No spec at `.scratch/<branch>/spec.md`                | Name the branch exactly after the spec's feature slug.                            |
+| Refusal                                                | What to do                                                                                                  |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `SONAR_TOKEN` is not set                               | Export the token as described in [Developer setup](#developer-setup).                                       |
+| You are on `main`                                      | Switch to the spec branch. Unpushed code must not replace the analysis of `main`.                           |
+| The working tree has uncommitted or untracked changes  | Commit or remove them so the scanned code is the code you push.                                             |
+| Could not fetch `origin/main`                          | Check the network and the `origin` remote.                                                                  |
+| The branch lacks the latest `origin/main`              | Merge `origin/main` into the branch.                                                                        |
+| The branch name starts with `branch-` or `release-`    | Rename it to the spec's feature slug. SonarQube Cloud treats these as long-lived.                           |
+| No spec at `.scratch/<branch>/spec.md`                 | Name the branch exactly after the spec's feature slug.                                                      |
+| Frontend dependencies do not match `package-lock.json` | Run `npm ci` in `frontend/`.                                                                                |
+| Could not reach SonarQube Cloud                        | Check the network, `SONAR_HOST_URL` and, behind a proxy, [`SSL_CERT_FILE`](#behind-a-tls-inspecting-proxy). |
+| `SONAR_TOKEN` is not valid                             | Generate a new token as described in [Developer setup](#developer-setup) and export it.                     |
 
 `cleanup` refuses on `main` or a detached HEAD, and when the branch is not merged into `main`.
 Merge it first, then rerun.
 
 A failed test run (`Test suites failed; not scanning.`), a PostgreSQL container that does not
-start, or an unreachable SonarQube Cloud also stops the check. Fix the cause or, when it is an
-environment problem, ask the developer. Coding agents must stop and ask rather than skip the check.
+start, or SonarQube Cloud becoming unreachable during the scan also stops the check. Fix the cause
+or, when it is an environment problem, ask the developer. Coding agents must stop and ask rather than skip the check.
 
 ### Findings and suppressions
 

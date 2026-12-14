@@ -26,12 +26,14 @@ REPO = Path(__file__).resolve().parents[2]
 TOKEN = "synthetic-sonar-token-0123456789"
 PROJECT = "example-org_example-project"
 BRANCH = "sample-feature"
+VALIDATE = "/api/authentication/validate"
 
 
 class FakeSonarApi(BaseHTTPRequestHandler):
     gate = "OK"
     requests = []
     issue_pages = 1
+    token_valid = True
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -39,6 +41,7 @@ class FakeSonarApi(BaseHTTPRequestHandler):
         type(self).requests.append((url.path, query, self.headers.get("Authorization")))
         page = int(query.get("p", ["1"])[0])
         bodies = {
+            VALIDATE: {"valid": type(self).token_valid},
             "/api/qualitygates/project_status": {"projectStatus": {"status": type(self).gate}},
             "/api/issues/search": {
                 "paging": {"total": type(self).issue_pages},
@@ -77,6 +80,7 @@ class FakeSonarApi(BaseHTTPRequestHandler):
 def api():
     FakeSonarApi.gate = "OK"
     FakeSonarApi.issue_pages = 1
+    FakeSonarApi.token_valid = True
     FakeSonarApi.requests = []
     server = HTTPServer(("127.0.0.1", 0), FakeSonarApi)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -195,6 +199,8 @@ def sonar(tmp_path, api, scan_checkout):
     (repo / "scripts").mkdir()
     (repo / "frontend").mkdir()
     shutil.copyfile(REPO / "scripts/sonar-check.py", repo / "scripts/sonar-check.py")
+    # The real ignore rules keep the coverage reports from counting as a dirty tree.
+    shutil.copyfile(REPO / ".gitignore", repo / ".gitignore")
     (repo / "sonar-project.properties").write_text(f"sonar.projectKey={PROJECT}\n")
     git(repo, "init", "-b", "main")
     git(repo, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "add", ".")
@@ -212,8 +218,22 @@ def sonar(tmp_path, api, scan_checkout):
     tools = tmp_path / "bin"
     tools.mkdir()
     log = tmp_path / "commands"
-    fake_tool(tools, "uv", "sys.exit(int(os.environ.get('FAIL_TOOL') == 'uv'))\n")
-    fake_tool(tools, "npm", "sys.exit(int(os.environ.get('FAIL_TOOL') == 'npm'))\n")
+    fake_tool(
+        tools,
+        "uv",
+        "if '--cov-report=xml:coverage.xml' in sys.argv:\n"
+        "    open('coverage.xml', 'w').write('<coverage/>')\n"
+        "sys.exit(int(os.environ.get('FAIL_TOOL') == 'uv'))\n",
+    )
+    fake_tool(
+        tools,
+        "npm",
+        "if '--coverage' in sys.argv:\n"
+        "    os.makedirs('coverage', exist_ok=True)\n"
+        "    open('coverage/lcov.info', 'w').write('TN:\\n')\n"
+        "step = 'npm-ls' if sys.argv[1] == 'ls' else 'npm'\n"
+        "sys.exit(int(os.environ.get('FAIL_TOOL') == step))\n",
+    )
     fake_tool(
         tools,
         "docker",
@@ -223,6 +243,9 @@ if sys.argv[1] == 'run' and '-d' in sys.argv:
     sys.exit(int(os.environ.get('FAIL_TOOL') == 'postgres'))
 if sys.argv[1] != 'run':
     sys.exit(0)
+# The real scanner leaves its work directory in the mounted checkout.
+os.makedirs('.scannerwork', exist_ok=True)
+open('.scannerwork/report-task.txt', 'w').write('synthetic')
 host = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('SONAR_HOST_URL='))
 # Like the scanner's JVM, accept CAs that Python's strict X.509 mode rejects.
 context = ssl.create_default_context()
@@ -266,6 +289,10 @@ if status['projectStatus']['status'] != 'OK':
 
 def container_calls(calls, verb):
     return [c for c in calls if c["tool"] == "docker" and c["args"][0] == verb]
+
+
+def suite_calls(calls):
+    return [c for c in calls if c["tool"] == "uv" or (c["tool"] == "npm" and c["args"][0] != "ls")]
 
 
 def test_passing_scan_is_the_default_and_scans_the_branch(sonar, api):
@@ -344,7 +371,7 @@ def test_failing_gate_prints_findings_and_exits_nonzero(sonar):
     assert "ERROR" in result.stdout
     assert "backend/office/a.py:12 python:S1234 MAJOR Synthetic issue" in result.stdout
     assert "scripts/b.py:3 python:S5678 HIGH Synthetic hotspot" in result.stdout
-    authenticated = [r for r in FakeSonarApi.requests if r[2]]
+    authenticated = [r for r in FakeSonarApi.requests if r[2] and r[0] != VALIDATE]
     assert len(authenticated) == 3
     for _path, query, auth in authenticated:
         assert query["branch"] == [BRANCH]
@@ -356,7 +383,8 @@ def test_scanner_failure_does_not_read_stale_results(sonar):
 
     assert result.returncode != 0
     assert "scanner failed" in result.stderr
-    assert not [r for r in FakeSonarApi.requests if r[0] != "/api/qualitygates/project_status"]
+    read = {r[0] for r in FakeSonarApi.requests}
+    assert read <= {VALIDATE, "/api/qualitygates/project_status"}
     assert "Quality gate:" not in result.stdout
 
 
@@ -389,13 +417,28 @@ def test_backend_suite_uses_disposable_database_not_preset_one(sonar):
     assert len(container_calls(calls, "rm")) == 1
 
 
-@pytest.mark.parametrize("failure", ["uv", "npm"])
-def test_failing_suite_stops_before_scan_and_removes_container(sonar, failure):
-    result, calls = sonar(FAIL_TOOL=failure)
+def test_failing_backend_suite_stops_before_scan_and_removes_container(sonar):
+    result, calls = sonar(FAIL_TOOL="uv")
 
     assert result.returncode != 0
     assert not [c for c in container_calls(calls, "run") if "-d" not in c["args"]]
     assert len(container_calls(calls, "rm")) == 1
+
+
+def test_frontend_suite_runs_before_backend_suite(sonar):
+    result, calls = sonar()
+
+    assert result.returncode == 0, result.stderr
+    assert [c["tool"] for c in suite_calls(calls)] == ["npm", "uv"]
+
+
+def test_failing_frontend_suite_skips_backend_suite_and_scan(sonar):
+    result, calls = sonar(FAIL_TOOL="npm")
+
+    assert result.returncode != 0
+    assert "Test suites failed" in result.stderr
+    assert [c["tool"] for c in suite_calls(calls)] == ["npm"]
+    assert container_calls(calls, "run") == []
 
 
 def test_container_is_removed_when_the_gate_fails(sonar):
@@ -500,6 +543,35 @@ def test_branch_without_spec_is_refused(sonar):
     assert_refused_before_any_container(result, calls, ".scratch/typo-feature/spec.md")
 
 
+def test_missing_frontend_dependencies_stop_before_any_suite(sonar):
+    result, calls = sonar(FAIL_TOOL="npm-ls")
+
+    assert result.returncode != 0
+    assert "npm ci" in result.stderr
+    assert suite_calls(calls) == []
+    assert container_calls(calls, "run") == []
+
+
+def test_unreachable_sonarqube_cloud_stops_before_any_suite(sonar):
+    result, calls = sonar(SONAR_HOST_URL="http://127.0.0.1:9")
+
+    assert result.returncode != 0
+    assert "Could not reach SonarQube Cloud at http://127.0.0.1:9" in result.stderr
+    assert suite_calls(calls) == []
+    assert container_calls(calls, "run") == []
+
+
+def test_invalid_token_stops_before_any_suite(sonar):
+    FakeSonarApi.token_valid = False
+
+    result, calls = sonar()
+
+    assert result.returncode != 0
+    assert "SONAR_TOKEN is not valid" in result.stderr
+    assert suite_calls(calls) == []
+    assert container_calls(calls, "run") == []
+
+
 def test_main_command_skips_local_safety_checks(sonar):
     (sonar.repo / "notes.txt").write_text("scratch\n")
     git(sonar.repo, "checkout", "-b", "release-1")
@@ -540,4 +612,79 @@ def test_ci_commands_stop_and_clean_up_when_postgres_fails(sonar, command):
     assert result.returncode != 0
     assert "Could not start the disposable PostgreSQL container" in result.stderr
     assert [call["args"][0] for call in calls if call["tool"] == "docker"] == ["run", "rm"]
-    assert all(call["tool"] == "docker" for call in calls)
+    assert not [call for call in calls if call["tool"] == "uv"]
+
+
+def commit_change(repo, name):
+    (repo / name).write_text("synthetic change\n")
+    git(repo, "add", name)
+    git(repo, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-m", name)
+
+
+def rerun(sonar, *args, **env):
+    _, before = sonar.last
+    result, calls = sonar(*args, **env)
+    sonar.last = result, calls
+    return result, calls[len(before) :]
+
+
+@pytest.fixture
+def scanned(sonar):
+    result, calls = sonar()
+    assert result.returncode == 0, result.stderr
+    sonar.last = result, calls
+    return sonar
+
+
+def test_rerun_on_unchanged_commit_reuses_coverage_reports(scanned):
+    result, calls = rerun(scanned)
+
+    assert result.returncode == 0, result.stderr
+    assert "Reusing coverage reports" in result.stdout
+    assert suite_calls(calls) == []
+    assert [c["args"][-1] for c in container_calls(calls, "run")] == [
+        f"-Dsonar.branch.name={BRANCH}"
+    ]
+
+
+def test_new_commit_reruns_both_suites(scanned):
+    commit_change(scanned.repo, "later.txt")
+
+    result, calls = rerun(scanned)
+
+    assert result.returncode == 0, result.stderr
+    assert "Reusing" not in result.stdout
+    assert [c["tool"] for c in suite_calls(calls)] == ["npm", "uv"]
+
+
+def test_reports_from_a_failed_run_are_not_reused(scanned):
+    passed = subprocess.run(
+        ["git", "-C", str(scanned.repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    commit_change(scanned.repo, "later.txt")
+    assert rerun(scanned, FAIL_TOOL="uv")[0].returncode != 0
+    git(scanned.repo, "reset", "--hard", passed)
+
+    result, calls = rerun(scanned)
+
+    assert result.returncode == 0, result.stderr
+    assert [c["tool"] for c in suite_calls(calls)] == ["npm", "uv"]
+
+
+def test_reports_changed_since_the_passing_run_are_not_reused(scanned):
+    (scanned.repo / "frontend/coverage/lcov.info").write_text("TN:changed\n")
+
+    result, calls = rerun(scanned)
+
+    assert result.returncode == 0, result.stderr
+    assert [c["tool"] for c in suite_calls(calls)] == ["npm", "uv"]
+
+
+def test_main_command_always_runs_the_suites(scanned):
+    result, calls = rerun(scanned, "main")
+
+    assert result.returncode == 0, result.stderr
+    assert [c["tool"] for c in suite_calls(calls)] == ["npm", "uv"]

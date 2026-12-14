@@ -99,11 +99,11 @@ def test_passing_gate_generates_coverage_then_scans_main(sonar):
     result, calls = sonar()
 
     assert result.returncode == 0, result.stderr
-    assert [call["tool"] for call in calls] == ["uv", "npm", "docker"]
-    assert "--cov-report=xml:coverage.xml" in calls[0]["args"]
-    assert "--numprocesses=auto" in calls[0]["args"]
-    assert "--coverage" in calls[1]["args"]
-    assert calls[1]["cwd"].endswith("frontend")
+    assert [call["tool"] for call in calls] == ["npm", "uv", "docker"]
+    assert "--cov-report=xml:coverage.xml" in calls[1]["args"]
+    assert "--numprocesses=auto" in calls[1]["args"]
+    assert "--coverage" in calls[0]["args"]
+    assert calls[0]["cwd"].endswith("frontend")
     scanner = calls[2]["args"]
     assert "-Dsonar.qualitygate.wait=true" in scanner
     assert not any("sonar.branch" in argument for argument in scanner)

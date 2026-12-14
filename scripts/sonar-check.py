@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fnmatch
+import hashlib
 import json
 import os
 import socket
@@ -10,6 +11,7 @@ import ssl
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -22,6 +24,9 @@ DEFAULT_HOST = "https://sonarcloud.io"
 POSTGRES_IMAGE = "postgres:19.0"
 SCANNER_GATE_MARKER = "QUALITY GATE STATUS"
 PAGE_SIZE = 500
+COVERAGE_REPORTS = ("coverage.xml", "frontend/coverage/lcov.info")
+# Ignored like the reports; written only after both suites pass on a clean commit.
+COVERAGE_RECORD = REPO / "coverage" / "sonar-check.json"
 # Paths inside the scanner container; the truststore path is the image's default location.
 CA_BUNDLE = "/opt/corporate-ca.pem"
 TRUSTSTORE = "/opt/sonar-scanner/.sonar/ssl/truststore.p12"
@@ -66,8 +71,8 @@ exec /usr/bin/entrypoint.sh "$@"
 """
 
 
-def run(command, cwd=REPO, env=None):
-    return subprocess.run(command, cwd=cwd, env=env, check=False).returncode == 0
+def run(command, cwd=REPO, env=None, stdout=None):
+    return subprocess.run(command, cwd=cwd, env=env, stdout=stdout, check=False).returncode == 0
 
 
 def backend_tests(*args, database_url=None):
@@ -85,8 +90,43 @@ def test_backend_command():
 
 
 def coverage_reports(database_url=None):
-    backend = backend_tests("--cov", "--cov-report=xml:coverage.xml", database_url=database_url)
-    return backend and run(["npm", "run", "test", "--", "--coverage"], REPO / "frontend")
+    # The frontend suite is much faster, so its failures surface before the backend suite runs.
+    frontend = run(["npm", "run", "test", "--", "--coverage"], REPO / "frontend")
+    return frontend and backend_tests(
+        "--cov", "--cov-report=xml:coverage.xml", database_url=database_url
+    )
+
+
+def coverage_record(commit):
+    return {
+        "commit": commit,
+        "reports": {
+            name: hashlib.sha256((REPO / name).read_bytes()).hexdigest()
+            for name in COVERAGE_REPORTS
+        },
+    }
+
+
+def reusable_coverage(commit):
+    """Return whether the reports on disk come from a passing run of both suites on commit."""
+    try:
+        return json.loads(COVERAGE_RECORD.read_text()) == coverage_record(commit)
+    except OSError, ValueError:
+        return False
+
+
+def branch_coverage_reports():
+    """Generate the coverage reports, reusing those of a passing run on the same commit."""
+    commit = git_output("rev-parse", "HEAD", cwd=REPO)[1]
+    if reusable_coverage(commit):
+        print(f"Reusing coverage reports from the passing run on commit {commit[:12]}.")
+        return True
+    COVERAGE_RECORD.unlink(missing_ok=True)
+    if not coverage_reports():
+        return False
+    COVERAGE_RECORD.parent.mkdir(exist_ok=True)
+    COVERAGE_RECORD.write_text(json.dumps(coverage_record(commit)))
+    return True
 
 
 def require_token(guidance):
@@ -328,6 +368,41 @@ def precondition_failure(branch):
     return None
 
 
+def preflight_failure(host):
+    """Return the refusal message when the scan would fail for an environment reason."""
+    # Without --all, npm ls ignores missing transitive packages.
+    if not run(["npm", "ls", "--all"], REPO / "frontend", stdout=subprocess.DEVNULL):
+        return (
+            "Frontend dependencies do not match package-lock.json. "
+            "Run npm ci in frontend/, then rerun."
+        )
+    return sonar_connection_failure(host)
+
+
+def sonar_connection_failure(host):
+    try:
+        valid = sonar_api(host, "/api/authentication/validate", {}).get("valid") is True
+    except urllib.error.HTTPError as error:
+        if error.code not in (401, 403):
+            return unreachable(host, error)
+        valid = False
+    except OSError as error:
+        return unreachable(host, error)
+    if not valid:
+        return (
+            f"SONAR_TOKEN is not valid for {host}. Generate a new token "
+            "(see docs/reference/sonarqube-cloud.md) and export it."
+        )
+    return None
+
+
+def unreachable(host, error):
+    return (
+        f"Could not reach SonarQube Cloud at {host}: {error}. Check the network, "
+        "SONAR_HOST_URL and, behind a TLS-inspecting proxy, SSL_CERT_FILE."
+    )
+
+
 def scan_command():
     if not require_token(
         "Create a SonarQube Cloud token and export it (see docs/reference/sonarqube-cloud.md)."
@@ -347,7 +422,11 @@ def scan_command():
         return 1
     host = sonar_host()
     key = project_key()
-    if not coverage_reports():
+    failure = preflight_failure(host)
+    if failure:
+        print(f"Refusing to scan: {failure}", file=sys.stderr)
+        return 1
+    if not branch_coverage_reports():
         print("Test suites failed; not scanning.", file=sys.stderr)
         return 1
     scanned, reached_gate = scan(host, [f"-Dsonar.branch.name={branch}"])
