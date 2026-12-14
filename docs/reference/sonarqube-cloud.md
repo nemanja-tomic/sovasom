@@ -77,10 +77,10 @@ Work on a branch named after the spec's feature slug, with the spec at
 uv run --frozen python scripts/sonar-check.py scan
 ```
 
-`scan` is the default command. It runs the backend and frontend coverage suites, scans the branch,
-waits for the quality gate, and prints the gate status, one line per new-code issue and unreviewed
-security hotspot, and a link to the branch in SonarQube Cloud. It exits 0 only when the gate
-passes. A failing test suite stops it before the scan. Rerunning replaces the branch's previous
+`scan` is the default command. It runs the backend and frontend coverage suites, with the backend
+suite in parallel through pytest-xdist, scans the branch, waits for the quality gate, and prints
+the gate status, one line per new-code issue and unreviewed security hotspot, and a link to the
+branch in SonarQube Cloud. It exits 0 only when the gate passes. A failing test suite stops it before the scan. Rerunning replaces the branch's previous
 analysis.
 
 After the gate passes, set the ticket to `Status: done`, merge the branch into `main`, and delete

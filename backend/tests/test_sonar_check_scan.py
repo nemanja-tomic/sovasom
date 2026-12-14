@@ -528,7 +528,7 @@ def test_backend_suite_runs_with_disposable_postgres_without_sonar_token(sonar):
     (postgres,) = container_calls(calls, "run")
     assert "-d" in postgres["args"]
     backend = next(call for call in calls if call["tool"] == "uv")
-    assert backend["args"] == ["run", "--frozen", "pytest"]
+    assert backend["args"] == ["run", "--frozen", "pytest", "--numprocesses=auto"]
     assert backend["database_url"].startswith("postgresql+psycopg://")
     assert len(container_calls(calls, "rm")) == 1
 

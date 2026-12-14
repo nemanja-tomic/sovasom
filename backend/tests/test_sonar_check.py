@@ -101,6 +101,7 @@ def test_passing_gate_generates_coverage_then_scans_main(sonar):
     assert result.returncode == 0, result.stderr
     assert [call["tool"] for call in calls] == ["uv", "npm", "docker"]
     assert "--cov-report=xml:coverage.xml" in calls[0]["args"]
+    assert "--numprocesses=auto" in calls[0]["args"]
     assert "--coverage" in calls[1]["args"]
     assert calls[1]["cwd"].endswith("frontend")
     scanner = calls[2]["args"]

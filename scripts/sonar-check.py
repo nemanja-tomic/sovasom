@@ -77,7 +77,7 @@ def backend_tests(*args, database_url=None):
             print("Could not start the disposable PostgreSQL container.", file=sys.stderr)
             return False
         env = {**os.environ, "TEST_DATABASE_URL": url}
-        return run(["uv", "run", "--frozen", "pytest", *args], env=env)
+        return run(["uv", "run", "--frozen", "pytest", "--numprocesses=auto", *args], env=env)
 
 
 def test_backend_command():

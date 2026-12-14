@@ -10,21 +10,67 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
+BOOTSTRAP = {
+    "email": "colleague@example.com",
+    "display_name": "Test colleague",
+    "password": "synthetic password only",
+}
 
-@pytest.fixture
-def database_url():
+
+@pytest.fixture(scope="session")
+def database_server():
     # Never reset a developer/production database. Each test owns a new database.
     server_url = os.environ.get("TEST_DATABASE_URL")
     if not server_url:
         pytest.fail("TEST_DATABASE_URL must point to the isolated test PostgreSQL server")
-    name = "office_test_" + uuid.uuid4().hex
     admin = create_engine(server_url, isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    yield make_url(server_url).set(database=name).render_as_string(hide_password=False)
-    with admin.connect() as connection:
-        connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+    created = []
+
+    def create(template=None):
+        name = "office_test_" + uuid.uuid4().hex
+        clone = f' TEMPLATE "{template}"' if template else ""
+        with admin.connect() as connection:
+            connection.execute(text(f'CREATE DATABASE "{name}"{clone}'))
+        created.append(name)
+        return name, make_url(server_url).set(database=name).render_as_string(hide_password=False)
+
+    def drop(name):
+        with admin.connect() as connection:
+            connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+        created.remove(name)
+
+    yield create, drop
+    for name in list(created):
+        drop(name)
     admin.dispose()
+
+
+@pytest.fixture(scope="session")
+def office_template(database_server):
+    """Migrate and bootstrap once; office tests clone the result instead of rerunning setup."""
+    create, _ = database_server
+    name, url = create()
+    result = subprocess.run(
+        [sys.executable, "-m", "office.setup", "--stdin"],
+        env={**os.environ, "DATABASE_URL": url, "PYTHONPATH": "backend"},
+        input=json.dumps(BOOTSTRAP),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return name
+
+
+@pytest.fixture
+def database_url(request, database_server):
+    # Office tests get a clone of the set-up template; every other test gets an empty database.
+    create, drop = database_server
+    template = (
+        request.getfixturevalue("office_template") if "office" in request.fixturenames else None
+    )
+    name, url = create(template)
+    yield url
+    drop(name)
 
 
 @pytest.fixture
@@ -32,24 +78,6 @@ def office(database_url):
     from office.app import create_app
     from office.config import Settings
 
-    result = subprocess.run(
-        [sys.executable, "-m", "office.setup", "--stdin"],
-        env={
-            **os.environ,
-            "DATABASE_URL": database_url,
-            "PYTHONPATH": "backend",
-        },
-        input=json.dumps(
-            {
-                "email": "colleague@example.com",
-                "display_name": "Test colleague",
-                "password": "synthetic password only",
-            }
-        ),
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
     now = [datetime(2026, 11, 23, 9, 0, tzinfo=UTC)]
     app = create_app(Settings(_env_file=None, database_url=database_url), clock=lambda: now[0])
     with TestClient(app, base_url="https://testserver") as client:
