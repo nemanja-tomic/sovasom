@@ -131,6 +131,18 @@ A failed test run (`Test suites failed; not scanning.`), a PostgreSQL container 
 start, or SonarQube Cloud becoming unreachable during the scan also stops the check. Fix the cause
 or, when it is an environment problem, ask the developer. Coding agents must stop and ask rather than skip the check.
 
+### Scan fails with a missing blob
+
+If the scanner's SCM blame fails with
+`org.eclipse.jgit.errors.MissingObjectException: Missing blob`, JGit, the Git library the scanner
+uses, could not read objects that are reachable only through Git's multi-pack index. Repack the
+objects, delete the index and rerun `scan`:
+
+```sh
+git repack -a -d
+rm -f .git/objects/pack/multi-pack-index
+```
+
 ### Findings and suppressions
 
 Fix findings in the code. Do not change issue or hotspot statuses, and do not add `NOSONAR`

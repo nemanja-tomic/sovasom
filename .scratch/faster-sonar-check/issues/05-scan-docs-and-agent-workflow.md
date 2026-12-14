@@ -1,6 +1,6 @@
 # 05: Troubleshooting and agent workflow for long scans
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 04
 
@@ -13,5 +13,5 @@ Part of the [Faster Sonar check spec](../spec.md).
 
 ## Acceptance criteria
 
-- [ ] Troubleshooting entry added
-- [ ] `AGENTS.md` line added, no other `AGENTS.md` changes
+- [x] Troubleshooting entry added
+- [x] `AGENTS.md` line added, no other `AGENTS.md` changes
