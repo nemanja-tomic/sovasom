@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -21,6 +22,48 @@ DEFAULT_HOST = "https://sonarcloud.io"
 POSTGRES_IMAGE = "postgres:19.0"
 SCANNER_GATE_MARKER = "QUALITY GATE STATUS"
 PAGE_SIZE = 500
+# Paths inside the scanner container; the truststore path is the image's default location.
+CA_BUNDLE = "/opt/corporate-ca.pem"
+TRUSTSTORE = "/opt/sonar-scanner/.sonar/ssl/truststore.p12"
+# Builds one PKCS12 truststore from the JVM defaults plus every certificate in the bundle in a
+# single JVM, because one keytool run per certificate takes minutes under emulation.
+TRUSTSTORE_BUILDER = """\
+set -euo pipefail
+bundle=$1 truststore=$2 secret=$3
+shift 3
+mkdir -p "$(dirname "$truststore")"
+cat > "$HOME/Truststore.java" <<'EOF'
+import java.io.*;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
+import java.util.Collections;
+
+class Truststore {
+    public static void main(String[] args) throws Exception {
+        char[] secret = args[3].toCharArray();
+        // Reading trusted certificates needs no secret; null skips the integrity check.
+        KeyStore defaults = KeyStore.getInstance(new File(args[0]), (char[]) null);
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(null, secret);
+        for (String alias : Collections.list(defaults.aliases())) {
+            store.setCertificateEntry(alias, defaults.getCertificate(alias));
+        }
+        int index = 0;
+        try (InputStream in = new FileInputStream(args[1])) {
+            for (var cert : CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+                store.setCertificateEntry("corporate-ca-" + index++, cert);
+            }
+        }
+        try (OutputStream out = new FileOutputStream(args[2])) {
+            store.store(out, secret);
+        }
+        System.out.println("Trusting " + index + " certificates from SSL_CERT_FILE.");
+    }
+}
+EOF
+java "$HOME/Truststore.java" "$JAVA_HOME/lib/security/cacerts" "$bundle" "$truststore" "$secret"
+exec /usr/bin/entrypoint.sh "$@"
+"""
 
 
 def run(command, cwd=REPO, env=None):
@@ -57,8 +100,7 @@ def sonar_host():
     return os.environ.get("SONAR_HOST_URL") or DEFAULT_HOST
 
 
-def scan(host, extra_arguments=()):
-    """Run the scanner, echoing its output. Return (succeeded, reached_gate)."""
+def scanner_command(host, arguments):
     # Environment pass-through keeps the token out of the command line.
     command = [
         "docker",
@@ -70,10 +112,38 @@ def scan(host, extra_arguments=()):
         f"SONAR_HOST_URL={host}",
         "-v",
         f"{REPO}:/usr/src",
-        SCANNER_IMAGE,
-        "-Dsonar.qualitygate.wait=true",
-        *extra_arguments,
     ]
+    bundle = os.environ.get("SSL_CERT_FILE")
+    if not bundle:
+        return [*command, SCANNER_IMAGE, *arguments]
+    # Behind a TLS-inspecting proxy the scanner must trust the CA bundle the developer exports.
+    # The throwaway store holds only public certificates; a random secret avoids a fixed credential.
+    secret = uuid.uuid4().hex
+    return [
+        *command,
+        "--mount",
+        f"type=bind,source={bundle},target={CA_BUNDLE},readonly",
+        "--entrypoint",
+        "bash",
+        SCANNER_IMAGE,
+        "-c",
+        TRUSTSTORE_BUILDER,
+        "trust-corporate-ca",
+        CA_BUNDLE,
+        TRUSTSTORE,
+        secret,
+        f"-Dsonar.scanner.truststorePath={TRUSTSTORE}",
+        f"-Dsonar.scanner.truststorePassword={secret}",
+        "-Dsonar.scanner.connectTimeout=60",
+        "-Dsonar.scanner.socketTimeout=300",
+        "-Dsonar.scanner.responseTimeout=300",
+        *arguments,
+    ]
+
+
+def scan(host, extra_arguments=()):
+    """Run the scanner, echoing its output. Return (succeeded, reached_gate)."""
+    command = scanner_command(host, ["-Dsonar.qualitygate.wait=true", *extra_arguments])
     reached_gate = False
     with subprocess.Popen(  # noqa: S603
         command, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -167,6 +237,18 @@ def wait_for_postgres(name, attempts=60):
     return False
 
 
+def tls_context():
+    """Return the TLS context for SonarQube Cloud requests; None keeps urllib's default."""
+    bundle = os.environ.get("SSL_CERT_FILE")
+    if not bundle:
+        return None
+    context = ssl.create_default_context(cafile=bundle)
+    # Python 3.13+ applies strict RFC 5280 checks that TLS-inspecting proxy CAs often fail, for
+    # example a non-critical Basic Constraints extension. Chain and hostname checks stay on.
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
+
+
 def sonar_api(host, path, params, method="GET"):
     request = urllib.request.Request(  # noqa: S310
         f"{host}{path}?{urllib.parse.urlencode(params)}",
@@ -174,7 +256,7 @@ def sonar_api(host, path, params, method="GET"):
         data=b"" if method == "POST" else None,
         headers={"Authorization": f"Bearer {os.environ['SONAR_TOKEN']}"},
     )
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+    with urllib.request.urlopen(request, timeout=60, context=tls_context()) as response:  # noqa: S310
         body = response.read()
     return json.loads(body) if body else {}
 

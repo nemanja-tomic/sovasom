@@ -1,6 +1,6 @@
 # 01: Scanner trusts the corporate CA
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: None (can start immediately)
 
@@ -14,7 +14,13 @@ A recipe proven on this machine: mount the bundle read-only, override the entryp
 
 ## Acceptance criteria
 
-- [ ] With `SSL_CERT_FILE` set, `uv run --frozen python scripts/sonar-check.py scan` reaches SonarQube Cloud on this machine with no manual Docker commands
-- [ ] Without it, the Docker command is identical to today's
-- [ ] Tests in `backend/tests/test_sonar_check*.py` cover both cases
-- [ ] `docs/reference/sonarqube-cloud.md` explains corporate-proxy setup
+- [x] With `SSL_CERT_FILE` set, `uv run --frozen python scripts/sonar-check.py scan` reaches SonarQube Cloud on this machine with no manual Docker commands
+- [x] Without it, the Docker command is identical to today's
+- [x] Tests in `backend/tests/test_sonar_check*.py` cover both cases
+- [x] `docs/reference/sonarqube-cloud.md` explains corporate-proxy setup
+
+## Comments
+
+- Importing the 198-certificate bundle with one `keytool -importcert` per certificate took about 2.5 s per certificate under amd64 emulation (about 8 minutes in total). `scan()` instead runs one small Java program in the scanner image that copies the JVM defaults and adds every bundle certificate to a PKCS12 truststore in about 8 s, then hands over to the image's own entrypoint so the token and working-directory handling stay unchanged. The truststore secret is random per run.
+- The first real scan passed the gate but `scan` could not read the result: Python 3.13+ strict X.509 checks reject the proxy CA (Basic Constraints not marked critical). With `SSL_CERT_FILE` set, the SonarQube Cloud API calls now use that bundle with only the strict flag cleared; chain and hostname checks stay on. Covered by an HTTPS fake API signed by a synthetic CA with the same defect.
+- Local `scan` on this machine exited 0 with no manual Docker commands: backend suite 314 passed (15 min 50 s), frontend 68 passed, scanner 5 min 50 s, quality gate OK with no new-code findings.

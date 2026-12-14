@@ -1,8 +1,11 @@
 """Sonar check `scan` CLI behavior in real temporary git repositories (synthetic data)."""
 
+import datetime
+import ipaddress
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -12,6 +15,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 pytestmark = pytest.mark.repo_tooling
 
@@ -78,6 +85,81 @@ def api():
     server.server_close()
 
 
+def issue_certificate(subject, issuer, issuer_key, public_key, extensions):
+    now = datetime.datetime.now(datetime.UTC)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)]))
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer)]))
+        .public_key(public_key)
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+    )
+    for extension, critical in extensions:
+        builder = builder.add_extension(extension, critical=critical)
+    return builder.sign(issuer_key, hashes.SHA256())
+
+
+@pytest.fixture
+def proxied_api(tmp_path):
+    """Serve the fake API over TLS signed by a proxy-style CA that strict X.509 checks reject."""
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca = issue_certificate(
+        "Synthetic Inspection CA",
+        "Synthetic Inspection CA",
+        ca_key,
+        ca_key.public_key(),
+        [
+            # TLS-inspecting proxies often omit the critical flag that RFC 5280 requires.
+            (x509.BasicConstraints(ca=True, path_length=None), False),
+            (
+                x509.KeyUsage(False, False, False, False, False, True, True, False, False),
+                True,
+            ),
+        ],
+    )
+    server_key = ec.generate_private_key(ec.SECP256R1())
+    leaf = issue_certificate(
+        "127.0.0.1",
+        "Synthetic Inspection CA",
+        ca_key,
+        server_key.public_key(),
+        [
+            (x509.BasicConstraints(ca=False, path_length=None), True),
+            (
+                x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+                False,
+            ),
+            (x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False),
+            (
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+                False,
+            ),
+        ],
+    )
+    bundle = tmp_path / "inspection-ca.pem"
+    bundle.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    chain = tmp_path / "server.pem"
+    chain.write_bytes(
+        server_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        + leaf.public_bytes(serialization.Encoding.PEM)
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(chain)
+    server = HTTPServer(("127.0.0.1", 0), FakeSonarApi)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"https://127.0.0.1:{server.server_port}", bundle
+    server.shutdown()
+    server.server_close()
+
+
 def fake_tool(directory, name, body):
     path = directory / name
     path.write_text(
@@ -136,13 +218,17 @@ def sonar(tmp_path, api, scan_checkout):
         tools,
         "docker",
         """
-import urllib.request
+import ssl, urllib.request
 if sys.argv[1] == 'run' and '-d' in sys.argv:
     sys.exit(int(os.environ.get('FAIL_TOOL') == 'postgres'))
 if sys.argv[1] != 'run':
     sys.exit(0)
 host = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('SONAR_HOST_URL='))
-status = json.load(urllib.request.urlopen(host + '/api/qualitygates/project_status'))
+# Like the scanner's JVM, accept CAs that Python's strict X.509 mode rejects.
+context = ssl.create_default_context()
+context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+gate_url = host + '/api/qualitygates/project_status'
+status = json.load(urllib.request.urlopen(gate_url, context=context))
 if os.environ.get('FAIL_TOOL') == 'scanner':
     print('ERROR: analysis failed')
     sys.exit(1)
@@ -153,11 +239,13 @@ if status['projectStatus']['status'] != 'OK':
     )
 
     def run(*args, **env):
+        # Developer machines may export a corporate CA bundle; each test opts in explicitly.
+        inherited = {k: v for k, v in os.environ.items() if k != "SSL_CERT_FILE"}
         result = subprocess.run(
             [sys.executable, str(repo / "scripts/sonar-check.py"), *args],
             cwd=repo,
             env={
-                **os.environ,
+                **inherited,
                 "PATH": str(tools) + os.pathsep + os.environ["PATH"],
                 "COMMAND_LOG": str(log),
                 "SONAR_TOKEN": TOKEN,
@@ -189,6 +277,62 @@ def test_passing_scan_is_the_default_and_scans_the_branch(sonar, api):
     assert f"-Dsonar.branch.name={BRANCH}" in scanner
     assert "-Dsonar.qualitygate.wait=true" in scanner
     assert f"{api}/dashboard?id={PROJECT}&branch={BRANCH}" in result.stdout
+
+
+def scanner_call(calls):
+    return next(c for c in container_calls(calls, "run") if "-d" not in c["args"])["args"]
+
+
+def test_scanner_command_is_unchanged_without_a_corporate_ca(sonar, api):
+    result, calls = sonar()
+
+    assert result.returncode == 0, result.stderr
+    assert scanner_call(calls) == [
+        "run",
+        "--rm",
+        "-e",
+        "SONAR_TOKEN",
+        "-e",
+        f"SONAR_HOST_URL={api}",
+        "-v",
+        f"{sonar.repo}:/usr/src",
+        "sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0",
+        "-Dsonar.qualitygate.wait=true",
+        f"-Dsonar.branch.name={BRANCH}",
+    ]
+
+
+def test_scanner_trusts_the_corporate_ca_bundle(sonar, proxied_api):
+    host, bundle = proxied_api
+
+    result, calls = sonar(SONAR_HOST_URL=host, SSL_CERT_FILE=str(bundle))
+
+    assert result.returncode == 0, result.stderr
+    scanner = scanner_call(calls)
+    mount = scanner[scanner.index("--mount") + 1].split(",")
+    assert f"source={bundle}" in mount
+    assert "readonly" in mount
+    for argument in [
+        "-Dsonar.scanner.connectTimeout=60",
+        "-Dsonar.scanner.socketTimeout=300",
+        "-Dsonar.scanner.responseTimeout=300",
+        "-Dsonar.qualitygate.wait=true",
+        f"-Dsonar.branch.name={BRANCH}",
+    ]:
+        assert argument in scanner
+    assert any(a.startswith("-Dsonar.scanner.truststorePath=") for a in scanner)
+    assert "SONAR_TOKEN" in scanner
+    assert TOKEN not in json.dumps(calls)
+
+
+def test_results_are_read_through_a_proxy_ca_that_strict_checks_reject(sonar, proxied_api):
+    host, bundle = proxied_api
+
+    result, _ = sonar(SONAR_HOST_URL=host, SSL_CERT_FILE=str(bundle))
+
+    assert result.returncode == 0, result.stderr
+    assert "Quality gate: OK" in result.stdout
+    assert "Synthetic issue" in result.stdout
 
 
 def test_failing_gate_prints_findings_and_exits_nonzero(sonar):

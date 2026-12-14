@@ -47,6 +47,27 @@ Cloud branch and reports what the build server will report for the same code.
 4. Install Docker. The scan runs the pinned scanner image and a disposable PostgreSQL container, so
    you need no local scanner, Java runtime or database.
 
+### Behind a TLS-inspecting proxy
+
+If your network uses Zscaler or another TLS-inspecting proxy, export your organization's PEM CA
+bundle as `SSL_CERT_FILE`. `scripts/configure-corporate-ca.sh` does this for every new terminal;
+see [Save corporate certificates](../../infra/local-setup/README.md#2-save-corporate-certificates-in-zsh-when-required).
+
+When `SSL_CERT_FILE` is set, the script mounts the bundle read-only into the scanner container and
+builds a throwaway truststore from the image's JVM defaults plus every certificate in the bundle.
+The scanner prints `Trusting <n> certificates from SSL_CERT_FILE.`, then uses that truststore with
+longer connect (60 s) and response (300 s) timeouts. You need no manual Docker commands. When
+`SSL_CERT_FILE` is unset, as on the build server, the scanner command is unchanged.
+
+If the scan still times out or reports a certificate error, check that `SSL_CERT_FILE` points to a
+readable PEM bundle that includes the proxy's root CA. Setting `javax.net.ssl.trustStore` through
+`SONAR_SCANNER_OPTS` does not work; the scanner uses its own truststore settings.
+
+The script reads the gate result and findings with the same bundle. Python 3.13 and later reject
+many proxy CAs under strict X.509 checks, for example when Basic Constraints is not marked
+critical, so the script relaxes only those strict checks while keeping chain and hostname
+verification.
+
 ## Local workflow
 
 Work on a branch named after the spec's feature slug, with the spec at
