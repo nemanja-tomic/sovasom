@@ -749,3 +749,122 @@ test('direct announcement preserves visit choices and reconciles a competing run
   await page.reload();
   await expect(page.locator('.active-run')).toBeVisible();
 });
+
+test('the runner follows a colleague’s submitted request on the postcard while requests are open', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const setup = await page.evaluate(async () => {
+    const identity = await (await fetch('/api/auth/session')).json();
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': identity.csrf_token,
+    };
+    const suffix = Date.now();
+    const item = await fetch('/api/office/menus/bakery/items', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: `Live pastry ${suffix}`,
+        kind: 'other',
+        price: '150',
+      }),
+    });
+    const member = await fetch('/api/office/colleagues', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        email: `live-${suffix}@example.com`,
+        display_name: 'Live member',
+      }),
+    });
+    if (!item.ok || !member.ok) throw new Error('Unable to create test data');
+    const handoff = await member.json();
+    return {
+      item: (await item.json()) as { id: string; name: string },
+      email: handoff.colleague.email as string,
+      temporary: handoff.temporary_password as string,
+    };
+  });
+  await page.goto('/runs/announce');
+  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  const active = page.locator('.active-run');
+  const list = active.getByRole('region', { name: 'Shopping list' });
+  await expect(list.getByText('No requests submitted yet.')).toBeVisible();
+  await expect(
+    list.getByText(/Requests still open — list may change until \d{2}:\d{2}/),
+  ).toBeVisible();
+
+  secondContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const member = await secondContext.newPage();
+  const password = 'synthetic live password only';
+  await member.goto('/');
+  await member.getByLabel('Email', { exact: true }).fill(setup.email);
+  await member.getByLabel('Password', { exact: true }).fill(setup.temporary);
+  await member.getByRole('button', { name: 'Sign in' }).click();
+  await member.getByLabel('New password').fill(password);
+  await member.getByLabel('Confirm password').fill(password);
+  await member.getByRole('button', { name: 'Save personal password' }).click();
+  await expect(
+    member.getByText('Personal password saved. Please sign in.'),
+  ).toBeVisible();
+  await signIn(member, setup.email, password);
+  await expect(member.locator('.active-run')).toBeVisible();
+
+  const act = (
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<unknown> =>
+    member.evaluate(
+      async ({ method, path, body }) => {
+        const identity = await (await fetch('/api/auth/session')).json();
+        const run = await (await fetch('/api/office/runs/active')).json();
+        const response = await fetch(
+          `/api/office/runs/${run.id}/request${path}`,
+          {
+            method,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': identity.csrf_token,
+            },
+            body: body ? JSON.stringify(body) : undefined,
+          },
+        );
+        if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+        return response.status === 204 ? null : response.json();
+      },
+      { method, path, body },
+    );
+
+  const saved = (await act('POST', '', {
+    lines: [{ item_id: setup.item.id, quantity: 2, note: 'Warm' }],
+  })) as { id: string; revision: number; lines: { id: string }[] };
+  await expect(list.getByText(`2 × ${setup.item.name}`)).toBeVisible({
+    timeout: 15_000,
+  });
+  await list.getByText(`2 × ${setup.item.name}`).click();
+  await expect(list.getByText('2 × Live member')).toBeVisible();
+  await expect(list.getByText(/unavailable|to collect/)).toHaveCount(0);
+  await expect(
+    member.getByRole('region', { name: 'Shopping list' }),
+  ).toHaveCount(0);
+
+  const edited = (await act('PUT', `/${saved.id}`, {
+    revision: saved.revision,
+    lines: [{ line_id: saved.lines[0].id, quantity: 3, note: 'Warm' }],
+  })) as { revision: number };
+  await expect(list.getByText(`3 × ${setup.item.name}`)).toBeVisible({
+    timeout: 15_000,
+  });
+
+  await act('DELETE', `/${saved.id}?revision=${edited.revision}`);
+  await expect(list.getByText('No requests submitted yet.')).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(
+    member.getByRole('region', { name: 'Shopping list' }),
+  ).toHaveCount(0);
+});

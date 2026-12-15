@@ -7,6 +7,7 @@ import { ScreenLink } from '@/shared/ScreenLink/ScreenLink';
 import { navigate } from '@/shared/navigation/navigation';
 import { Button } from '@/design-system/Button/Button';
 import { TextField } from '@/design-system/TextField/TextField';
+import { describeLine } from '@/runs/ShopList/describeLine';
 const shops = [
   { id: 'coffee', name: 'Coffee shop' },
   { id: 'bakery', name: 'Bakery' },
@@ -15,13 +16,6 @@ const pendingLabels = {
   collect: 'Marking collected…',
   unavailable: 'Saving outcome…',
 };
-function describeLine(line: {
-  quantity: number;
-  name: string;
-  coffee_choice: string | null;
-}) {
-  return `${line.quantity} × ${line.name}${line.coffee_choice ? ` · ${line.coffee_choice}` : ''}`;
-}
 export function ShoppingScreen(props: {
   id: string;
   accountId: string;

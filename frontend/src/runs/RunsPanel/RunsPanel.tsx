@@ -13,6 +13,7 @@ import {
 import { Button } from '@/design-system/Button/Button';
 import { Postcard } from '@/design-system/Postcard/Postcard';
 import { TextField } from '@/design-system/TextField/TextField';
+import { ShopList } from '@/runs/ShopList/ShopList';
 
 import { ScreenLink } from '@/shared/ScreenLink/ScreenLink';
 import { navigate } from '@/shared/navigation/navigation';
@@ -176,7 +177,11 @@ export function RunsPanel({
     setNotice('');
     try {
       const updated = await save();
-      setRun(isTerminal(updated) ? null : updated);
+      setRun((previous) =>
+        isTerminal(updated)
+          ? null
+          : { ...updated, shopping: updated.shopping ?? previous?.shopping },
+      );
       setNotice(updated.status === 'cancelled' ? 'Run cancelled.' : message);
       if (isTerminal(updated))
         setForms((previous) => {
@@ -381,6 +386,12 @@ export function RunsPanel({
                 </div>
               )}
             </div>
+          )}
+          {run.status === 'accepting' && isRunner && run.shopping && (
+            <ShopList
+              lines={run.shopping}
+              notice={`Requests still open — list may change until ${closeTime}`}
+            />
           )}
           {run.status === 'shopping' && isRunner && (
             <ScreenLink href={`/runs/${run.id}/shopping`}>

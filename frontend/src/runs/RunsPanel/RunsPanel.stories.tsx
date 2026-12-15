@@ -164,6 +164,34 @@ export const Active: Story = {
     actions: { ...actions, load: async () => run },
   },
 };
+const requests: RunActions['requests'] = () => ({
+  menus: async () => [],
+  load: async () => null,
+  submit: async () => {
+    throw new Error('Not used in this story.');
+  },
+  edit: async () => {
+    throw new Error('Not used in this story.');
+  },
+  withdraw: async () => {},
+});
+const accepting: OfficeRun = { ...run, shopping: shopping.shopping };
+export const AcceptingWithShoppingList: Story = {
+  args: {
+    ...meta.args,
+    actions: { ...actions, requests, load: async () => accepting },
+  },
+};
+export const AcceptingWithEmptyShoppingList: Story = {
+  args: {
+    ...meta.args,
+    actions: {
+      ...actions,
+      requests,
+      load: async () => ({ ...run, shopping: [] }),
+    },
+  },
+};
 export const AdministratorActiveRun: Story = {
   args: {
     ...meta.args,

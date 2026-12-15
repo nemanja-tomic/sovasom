@@ -70,7 +70,7 @@ def serialize_run(run: Run, db: Session):
 
 
 def runner_shopping_list(db, run, actor):
-    if run.status == "shopping" and actor.id == run.runner_id:
+    if run.status in {"accepting", "shopping"} and actor.id == run.runner_id:
         return shopping_list(request_rows(db, run.id))
     return None
 

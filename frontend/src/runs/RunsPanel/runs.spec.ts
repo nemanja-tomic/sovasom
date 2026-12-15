@@ -102,11 +102,38 @@ test('a stale close action refreshes the run and keeps the rejection visible', a
   ).toHaveCount(0);
 });
 
+test('the open-requests list sits under the run actions and above the request', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=office-runs-panel--accepting-with-shopping-list&viewMode=story',
+  );
+  const list = page.getByRole('region', { name: 'Shopping list' });
+  await expect(list.getByText('3 × Espresso · blend')).toBeVisible();
+  await expect(list.getByText('1 × Another colleague')).toBeHidden();
+  await list.getByText('3 × Espresso · blend').click();
+  await expect(list.getByText('1 × Another colleague')).toBeVisible();
+  const closeButton = await page
+    .getByRole('button', { name: 'Close requests now' })
+    .boundingBox();
+  const listBox = await list.boundingBox();
+  const request = await page
+    .getByRole('region', { name: 'Your request' })
+    .boundingBox();
+  expect(closeButton!.y).toBeLessThan(listBox!.y);
+  expect(listBox!.y + listBox!.height).toBeLessThanOrEqual(request!.y);
+});
+
 for (const [story, text] of [
   ['deadline-edit', 'Enter a whole number from 1 to 180.'],
   ['collected', 'Collected'],
   ['cancelled', 'The bakery closed early.'],
   ['history-with-outcomes', '1 unavailable · 1 collected'],
+  [
+    'accepting-with-shopping-list',
+    'Requests still open — list may change until 09:45',
+  ],
+  ['accepting-with-empty-shopping-list', 'No requests submitted yet.'],
 ]) {
   test(`@visual runs panel ${story}`, async ({ page }) => {
     await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));

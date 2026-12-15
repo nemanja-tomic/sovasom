@@ -38,7 +38,7 @@ An item selection within a colleague's request, with a quantity, a coffee choice
 The Blend or Specialty selection for a coffee item.
 
 **Shopping list**:
-The runner’s consolidated view of requested items, grouped by shop, item, coffee choice and identical note, with colleagues’ contributions available.
+The runner’s consolidated view of requested items, grouped by shop, item, coffee choice and identical note, with colleagues’ contributions available. The runner sees it from the moment requests open, read-only until Shopping.
 
 **Collected run**:
 A run the runner has marked collected, ending its lifecycle and freeing the office to announce another run.

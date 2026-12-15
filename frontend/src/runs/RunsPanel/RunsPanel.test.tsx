@@ -1,10 +1,16 @@
 import { VisitDrafts } from '@/runs/VisitDrafts/VisitDrafts';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { RunDetails, RunHistory } from '@/runs/RunScreens/RunScreens';
 import { RunsPanel, type RunActions } from '@/runs/RunsPanel/RunsPanel';
-import { ApiError, type OfficeRun } from '@/shared/api/api';
+import { ApiError, type OfficeRun, type ShoppingGroup } from '@/shared/api/api';
 
 const run = {
   id: 'run-1',
@@ -291,4 +297,87 @@ test('retains closing time and cancellation forms during visit navigation and cl
   const cleanUnload = new Event('beforeunload', { cancelable: true });
   window.dispatchEvent(cleanUnload);
   expect(cleanUnload.defaultPrevented).toBe(false);
+});
+
+const submittedGroup: ShoppingGroup = {
+  shop: 'coffee',
+  item_id: 'espresso',
+  name: 'Espresso',
+  coffee_choice: 'blend',
+  quantity: 2,
+  unavailable_quantity: 0,
+  collect_quantity: 2,
+  note: '',
+  contributions: [],
+};
+
+test('shows the runner an open-requests list between the actions and their own request and refreshes it', async () => {
+  const load = vi
+    .fn<RunActions['load']>()
+    .mockResolvedValueOnce({ ...run, shopping: [] })
+    .mockResolvedValue({ ...run, shopping: [submittedGroup] });
+  renderPanel({
+    load,
+    announce: async () => run,
+    cancel: async () => run,
+    requests: () => ({
+      menus: async () => [],
+      load: async () => null,
+      submit: async () => {
+        throw new Error('unused');
+      },
+      edit: async () => {
+        throw new Error('unused');
+      },
+      withdraw: async () => {},
+    }),
+  });
+  const list = await screen.findByRole('region', { name: 'Shopping list' });
+  expect(
+    within(list).getByText('Requests still open — list may change until 10:15'),
+  ).toBeVisible();
+  expect(within(list).getByText('No requests submitted yet.')).toBeVisible();
+  const request = screen.getByRole('region', { name: 'Your request' });
+  const actions = screen.getByRole('button', { name: 'Close requests now' });
+  expect(
+    actions.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    list.compareDocumentPosition(request) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  fireEvent(window, new Event('focus'));
+  expect(await within(list).findByText('2 × Espresso · blend')).toBeVisible();
+  expect(within(list).queryByText('No requests submitted yet.')).toBeNull();
+});
+
+test('does not show a shopping list to someone who is not the runner', async () => {
+  renderPanel({
+    load: async () => ({ ...run, runner_id: 'someone-else' }),
+    announce: async () => run,
+    cancel: async () => run,
+  });
+  await screen.findByRole('heading', { name: run.title });
+  expect(screen.queryByRole('region', { name: 'Shopping list' })).toBeNull();
+});
+
+test('keeps the list visible while a closing-time change is saved', async () => {
+  const changeDeadline = vi.fn(async () => ({ ...run, revision: 2 }));
+  const load = vi
+    .fn<RunActions['load']>()
+    .mockResolvedValue({ ...run, shopping: [submittedGroup] });
+  renderPanel({
+    load,
+    announce: async () => run,
+    cancel: async () => run,
+    changeDeadline,
+  });
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole('button', { name: 'Change closing time' }),
+  );
+  await user.type(screen.getByLabelText('Minutes from now (1–180)'), '20');
+  await user.click(screen.getByRole('button', { name: 'Save closing time' }));
+  await waitFor(() => expect(changeDeadline).toHaveBeenCalled());
+  expect(await screen.findByText('2 × Espresso · blend')).toBeVisible();
 });

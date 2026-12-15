@@ -1,6 +1,6 @@
 # 01: Show the live shopping list while requests are open
 
-Status: ready-for-agent
+Status: done
 Blocked by: None
 
 Parent: [Live shopping list on the active-run postcard](../spec.md)

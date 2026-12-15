@@ -24,7 +24,7 @@ def test_deadline_moves_from_now_and_stale_updates_do_not_reopen_requests(office
     assert extended.json()["closes_at"] == (now[0] + timedelta(minutes=30)).isoformat()
 
     now[0] += timedelta(seconds=30)
-    assert client.get("/api/office/runs/active").json() == extended.json()
+    assert client.get("/api/office/runs/active").json() == extended.json() | {"shopping": []}
     stale = client.put(
         f"{path}/deadline",
         headers=headers,
@@ -481,5 +481,69 @@ def test_two_deadline_edits_from_same_revision_cannot_overwrite_each_other(offic
         )
     assert sorted(result.status_code for result in results) == [200, 409]
     assert client.get("/api/office/runs/active").json() == next(
-        result.json() for result in results if result.status_code == 200
+        result.json() | {"shopping": []} for result in results if result.status_code == 200
     )
+
+
+def test_runner_alone_sees_submitted_list_while_requests_are_open(office, colleague):
+    admin, _, _ = office
+    admin_headers = headers_for(admin)
+    item = admin.post(
+        "/api/office/menus/coffee/items",
+        headers=admin_headers,
+        json={
+            "name": "Espresso",
+            "kind": "coffee",
+            "blend_price": "120.00",
+            "specialty_price": "180.00",
+        },
+    ).json()
+    runner_headers = headers_for(colleague)
+    run = colleague.post(
+        "/api/office/runs", headers=runner_headers, json={"duration_minutes": 15}
+    ).json()
+    path = f"/api/office/runs/{run['id']}"
+    assert colleague.get("/api/office/runs/active").json()["shopping"] == []
+
+    line = {"item_id": item["id"], "quantity": 2, "coffee_choice": "blend"}
+    submitted = admin.post(f"{path}/request", headers=admin_headers, json={"lines": [line]})
+    assert submitted.status_code == 201
+
+    def runner_list():
+        return colleague.get("/api/office/runs/active").json()["shopping"]
+
+    assert [group["quantity"] for group in runner_list()] == [2]
+    assert "shopping" not in admin.get("/api/office/runs/active").json()
+    assert admin.get(path).json()["shopping"] is None
+    assert colleague.get(path).json()["shopping"] == runner_list()
+
+    saved = submitted.json()
+    edited = admin.put(
+        f"{path}/request/{saved['id']}",
+        headers=admin_headers,
+        json={
+            "revision": saved["revision"],
+            "lines": [{"line_id": saved["lines"][0]["id"], "quantity": 3, "note": "Hot"}],
+        },
+    )
+    assert edited.status_code == 200
+    assert [(g["quantity"], g["note"]) for g in runner_list()] == [(3, "Hot")]
+
+    withdrawn = admin.delete(
+        f"{path}/request/{saved['id']}",
+        headers=admin_headers,
+        params={"revision": edited.json()["revision"]},
+    )
+    assert withdrawn.status_code == 204
+    assert runner_list() == []
+
+    assert (
+        admin.post(f"{path}/request", headers=admin_headers, json={"lines": [line]}).status_code
+        == 201
+    )
+    closed = colleague.post(
+        f"{path}/close", headers=runner_headers, json={"revision": run["revision"]}
+    )
+    assert closed.json()["status"] == "shopping"
+    assert [group["quantity"] for group in runner_list()] == [2]
+    assert "shopping" not in admin.get("/api/office/runs/active").json()
