@@ -259,7 +259,6 @@ test('runner changes the deadline, shops by contribution and releases the slot',
   await unavailableInput.fill('1');
   await page.getByRole('link', { name: 'Menus', exact: true }).click();
   await page.getByRole('link', { name: 'Office runs', exact: true }).click();
-  await page.getByRole('link', { name: 'Runner’s list' }).click();
   await list.getByText(`2 × ${coffee} · specialty`).click();
   await expect(unavailableInput).toHaveValue('1');
   await list
@@ -282,7 +281,7 @@ test('runner changes the deadline, shops by contribution and releases the slot',
     ),
   ).toBe(true);
 
-  await list.getByRole('button', { name: 'Everything collected' }).click();
+  await page.getByRole('button', { name: 'Everything collected' }).click();
   const completedRun = page.getByRole('region', { name: 'Run details' });
   await expect(
     completedRun.getByText('Collected', { exact: true }),
@@ -514,7 +513,7 @@ test('a colleague sees original quantities and unavailable outcomes after reload
     timeout: 15_000,
   });
 
-  await list.getByRole('button', { name: 'Everything collected' }).click();
+  await page.getByRole('button', { name: 'Everything collected' }).click();
   const completedRun = page.getByRole('region', { name: 'Run details' });
   await expect(
     completedRun.getByRole('heading', { name: title, exact: true }),
@@ -629,6 +628,9 @@ test('an office administrator cancels another runner’s shopping run', async ({
   await expect(
     runner.getByRole('heading', { name: 'Shopping list' }),
   ).toBeVisible();
+  const cancelledRunId = (
+    await (await runner.request.get('/api/office/runs/active')).json()
+  ).id as string;
 
   await page.reload();
   await expect(page.locator('.active-run .run-status')).toContainText(
@@ -645,6 +647,13 @@ test('an office administrator cancels another runner’s shopping run', async ({
   await page.getByRole('button', { name: 'Confirm cancellation' }).click();
   await expect(page.getByText('Shop closed', { exact: true })).toBeVisible();
   await runner.reload();
+  await expect(
+    runner.getByRole('heading', { name: 'No active run' }),
+  ).toBeVisible({ timeout: 12_000 });
+  await expect(
+    runner.getByRole('heading', { name: 'Shopping list' }),
+  ).toHaveCount(0);
+  await runner.goto(`/runs/${cancelledRunId}`);
   const cancelledRun = runner.getByRole('region', { name: 'Run details' });
   await expect(
     cancelledRun.getByText('Cancelled', { exact: true }),
@@ -703,10 +712,11 @@ test('an edited deadline automatically closes a populated run for shopping', asy
   await page.getByRole('button', { name: 'Save closing time' }).click();
   await expect(page.getByText('Closing time updated.')).toBeVisible();
 
-  const shoppingLink = page.getByRole('link', { name: 'Runner’s list' });
-  await expect(shoppingLink).toBeVisible({ timeout: 75_000 });
-  await shoppingLink.click();
   const list = page.getByRole('region', { name: 'Shopping list' });
+  await expect(page.locator('.active-run .run-status')).toContainText(
+    'Shopping',
+    { timeout: 75_000 },
+  );
   await expect(list).toBeVisible();
   await expect(
     list.locator('summary').filter({ hasText: `1 × ${item}` }),
@@ -717,7 +727,7 @@ test('an edited deadline automatically closes a populated run for shopping', asy
   await expect(
     request.getByRole('button', { name: 'Edit request' }),
   ).toHaveCount(0);
-  await list.getByRole('button', { name: 'Everything collected' }).click();
+  await page.getByRole('button', { name: 'Everything collected' }).click();
   await expect(page.getByText('Collected', { exact: true })).toBeVisible();
 });
 
@@ -867,4 +877,32 @@ test('the runner follows a colleague’s submitted request on the postcard while
   await expect(
     member.getByRole('region', { name: 'Shopping list' }),
   ).toHaveCount(0);
+});
+
+test('closing an empty run opens its terminal summary and the legacy shopping URL follows the run', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto('/runs/announce');
+  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  const active = page.locator('.active-run');
+  await expect(active).toBeVisible();
+  const runId = (
+    await (await page.request.get('/api/office/runs/active')).json()
+  ).id as string;
+
+  await page.goto(`/runs/${runId}/shopping`);
+  await expect(page).toHaveURL(/\/runs$/);
+  await expect(active).toBeVisible();
+
+  await active.getByRole('button', { name: 'Close requests now' }).click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
+  await expect(
+    page
+      .getByRole('region', { name: 'Run details' })
+      .getByText('Cancelled', { exact: true }),
+  ).toBeVisible();
+
+  await page.goto(`/runs/${runId}/shopping`);
+  await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
 });

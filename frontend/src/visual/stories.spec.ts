@@ -124,7 +124,6 @@ for (const story of [
   'office-run-details--history',
   'office-run-details--restricted',
   'office-run-details--empty-history',
-  'office-runner-list--unavailable-draft',
   'office-screenmessage--access-lost',
 ]) {
   test(`@visual ${story}`, async ({ page }) => {
@@ -133,12 +132,6 @@ for (const story of [
     if (['office-home--empty', 'office-home--long-identity'].includes(story))
       await expect(
         page.getByRole('heading', { name: 'No active run' }),
-      ).toBeVisible();
-    if (story === 'office-runner-list--unavailable-draft')
-      await expect(
-        page.getByRole('button', {
-          name: 'Discard unavailable quantity changes',
-        }),
       ).toBeVisible();
     if (story.startsWith('office-run-details--')) {
       await expect(page.getByText('Loading run details…')).toHaveCount(0);
@@ -254,6 +247,7 @@ for (const story of [
   'empty',
   'active',
   'shopping',
+  'shopping-unavailable-draft',
   'cancellation-confirmation',
 ]) {
   test(`@visual runs panel ${story}`, async ({ page }) => {
@@ -272,6 +266,12 @@ for (const story of [
       ).toBeVisible();
     if (story === 'active' || story === 'cancellation-confirmation')
       await expect(page.getByText('10:00', { exact: true })).toBeVisible();
+    if (story === 'shopping-unavailable-draft')
+      await expect(
+        page.getByRole('button', {
+          name: 'Discard unavailable quantity changes',
+        }),
+      ).toBeVisible();
     if (story === 'cancellation-confirmation') {
       await expect(page.getByText('Cancel this run?')).toBeVisible();
     }

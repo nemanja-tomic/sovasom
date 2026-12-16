@@ -3,9 +3,7 @@ import { expect, test } from '@playwright/test';
 test('the shopping list expands colleague contributions by shop', async ({
   page,
 }) => {
-  await page.goto(
-    '/iframe.html?id=office-runner-list--shopping&viewMode=story',
-  );
+  await page.goto('/iframe.html?id=office-runs-panel--shopping&viewMode=story');
   const list = page.getByRole('region', { name: 'Shopping list' });
   await expect(
     list.getByRole('heading', { name: 'Coffee shop' }),
@@ -22,7 +20,7 @@ test('the shopping list expands colleague contributions by shop', async ({
 
 test('the runner records a partial unavailable quantity', async ({ page }) => {
   await page.goto(
-    '/iframe.html?id=office-runner-list--unavailable-outcome&viewMode=story',
+    '/iframe.html?id=office-runs-panel--shopping-unavailable-outcome&viewMode=story',
   );
   const list = page.getByRole('region', { name: 'Shopping list' });
   await list.getByText('3 × Espresso · blend').click();
@@ -36,6 +34,23 @@ test('the runner records a partial unavailable quantity', async ({ page }) => {
     })
     .click();
   await expect(list.getByText('1 unavailable · 2 to collect')).toBeVisible();
+});
+
+test('during shopping the list sits above Everything collected and the request summary', async ({
+  page,
+}) => {
+  await page.goto('/iframe.html?id=office-runs-panel--shopping&viewMode=story');
+  const list = await page
+    .getByRole('region', { name: 'Shopping list' })
+    .boundingBox();
+  const collect = await page
+    .getByRole('button', { name: 'Everything collected' })
+    .boundingBox();
+  const cancel = await page
+    .getByRole('button', { name: 'Cancel this run' })
+    .boundingBox();
+  expect(list!.y + list!.height).toBeLessThanOrEqual(collect!.y);
+  expect(collect!.y).toBeLessThan(cancel!.y);
 });
 
 test('run history loads another page and retains request outcomes', async ({
@@ -96,7 +111,9 @@ test('a stale close action refreshes the run and keeps the rejection visible', a
     '/iframe.html?id=office-runs-panel--stale-action&viewMode=story',
   );
   await expect(page.getByRole('alert')).toContainText('This run changed.');
-  await expect(page.getByRole('link', { name: 'Runner’s list' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Everything collected' }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Close requests now' }),
   ).toHaveCount(0);
@@ -159,21 +176,21 @@ for (const [story, text] of [
 
 test('pending collection cannot be submitted again', async ({ page }) => {
   await page.goto(
-    '/iframe.html?id=office-runner-list--collection-pending&viewMode=story',
+    '/iframe.html?id=office-runs-panel--shopping-collection-pending&viewMode=story',
   );
   await expect(
     page.getByRole('button', { name: 'Marking collected…' }),
   ).toBeDisabled();
 });
-test('@visual runner list unavailable quantities', async ({ page }) => {
+test('@visual shopping postcard unavailable quantities', async ({ page }) => {
   await page.goto(
-    '/iframe.html?id=office-runner-list--unavailable-recorded&viewMode=story',
+    '/iframe.html?id=office-runs-panel--shopping-unavailable-recorded&viewMode=story',
   );
   await expect(
     page.getByText('1 unavailable · 2 to collect', { exact: true }),
   ).toBeVisible();
   await expect(page).toHaveScreenshot(
-    'office-runner-list--unavailable-recorded.png',
+    'office-runs-panel--shopping-unavailable-recorded.png',
     { fullPage: true, animations: 'disabled' },
   );
 });
@@ -182,7 +199,7 @@ test('an unavailable quantity draft can be explicitly discarded', async ({
   page,
 }) => {
   await page.goto(
-    '/iframe.html?id=office-runner-list--unavailable-draft&viewMode=story',
+    '/iframe.html?id=office-runs-panel--shopping-unavailable-draft&viewMode=story',
   );
   const discard = page.getByRole('button', {
     name: 'Discard unavailable quantity changes',

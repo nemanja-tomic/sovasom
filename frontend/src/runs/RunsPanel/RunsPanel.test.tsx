@@ -156,18 +156,204 @@ test('a new run opens cancellation with its own blank reason', async () => {
   expect(screen.getByLabelText('Optional reason')).toHaveValue('');
 });
 
-test('offers the separate runner list during shopping', async () => {
+const shoppingLine: ShoppingGroup = {
+  shop: 'coffee',
+  item_id: 'item',
+  name: 'Espresso',
+  coffee_choice: 'blend',
+  quantity: 2,
+  unavailable_quantity: 0,
+  collect_quantity: 2,
+  note: 'Extra hot',
+  contributions: [
+    {
+      request_id: 'request',
+      name: 'Colleague',
+      quantity: 2,
+      unavailable_quantity: 0,
+      collect_quantity: 2,
+      submitted_names: { Espresso: 2 },
+      lines: [
+        {
+          id: 'line',
+          name: 'Espresso',
+          quantity: 2,
+          unavailable_quantity: 0,
+          collect_quantity: 2,
+        },
+      ],
+    },
+  ],
+};
+const shoppingRun: OfficeRun = {
+  ...run,
+  status: 'shopping',
+  revision: 3,
+  shopping: [shoppingLine],
+};
+const unavailableLabel =
+  'Unavailable quantity for Espresso requested by Colleague';
+
+test('shows the editable shopping list and Everything collected on the postcard without a separate screen link', async () => {
   renderPanel({
-    load: async () => ({ ...run, status: 'shopping' }),
+    load: async () => shoppingRun,
     announce: async () => run,
     cancel: async () => run,
   });
+  const list = await screen.findByRole('region', { name: 'Shopping list' });
+  expect(screen.queryByRole('link', { name: 'Runner’s list' })).toBeNull();
   expect(
-    await screen.findByRole('link', { name: 'Runner’s list' }),
-  ).toHaveAttribute('href', '/runs/run-1/shopping');
+    within(list).getAllByText(/0 unavailable · 2 to collect/)[0],
+  ).toBeVisible();
+  const collect = screen.getByRole('button', { name: 'Everything collected' });
+  expect(
+    list.compareDocumentPosition(collect) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test('administrators who are not the runner get no shopping actions', async () => {
+  render(
+    <RunsPanel
+      accountId="admin"
+      administrator
+      actions={{
+        load: async () => ({ ...shoppingRun, shopping: undefined }),
+        announce: async () => run,
+        cancel: async () => run,
+        history: async () => ({ runs: [], next_cursor: null }),
+        detail: async () => ({ run, shopping: null, requests: [] }),
+        changeDeadline: async () => run,
+        close: async () => run,
+        collect: async () => run,
+        setUnavailable: async () => run,
+      }}
+    />,
+  );
+  await screen.findByText('Shopping', { exact: true });
   expect(
     screen.queryByRole('button', { name: 'Everything collected' }),
-  ).not.toBeInTheDocument();
+  ).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Shopping list' })).toBeNull();
+});
+
+test('keeps unavailable drafts across refreshes, discards them and saves against the authoritative revision', async () => {
+  let current = shoppingRun;
+  const setUnavailable = vi.fn(async () => {
+    current = { ...current, revision: 4 };
+    return current;
+  });
+  const user = userEvent.setup();
+  render(
+    <VisitDrafts>
+      <RunsPanel
+        accountId="account-1"
+        administrator={false}
+        actions={{
+          load: async () => current,
+          announce: async () => run,
+          cancel: async () => run,
+          history: async () => ({ runs: [], next_cursor: null }),
+          detail: async () => ({ run, shopping: null, requests: [] }),
+          changeDeadline: async () => run,
+          close: async () => run,
+          collect: async () => run,
+          setUnavailable,
+        }}
+      />
+    </VisitDrafts>,
+  );
+  await user.click(await screen.findByText('2 × Espresso · blend'));
+  const input = screen.getByRole('spinbutton', { name: unavailableLabel });
+  fireEvent.change(input, { target: { value: '3' } });
+  expect(
+    screen.getByRole('button', {
+      name: 'Save unavailable quantity for Espresso requested by Colleague',
+    }),
+  ).toBeDisabled();
+  fireEvent.change(input, { target: { value: '1' } });
+  current = { ...current, revision: 4 };
+  fireEvent.focus(window);
+  await waitFor(() => expect(window.location.search).toBe(''));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(
+    screen.getByRole('spinbutton', { name: unavailableLabel }),
+  ).toHaveValue(1);
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Discard unavailable quantity changes',
+    }),
+  );
+  expect(
+    screen.getByRole('spinbutton', { name: unavailableLabel }),
+  ).toHaveValue(0);
+  fireEvent.change(screen.getByRole('spinbutton', { name: unavailableLabel }), {
+    target: { value: '1' },
+  });
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Save unavailable quantity for Espresso requested by Colleague',
+    }),
+  );
+  await screen.findByText('Unavailable quantity saved.');
+  expect(setUnavailable).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'run-1', revision: 4 }),
+    'request',
+    'line',
+    1,
+  );
+  const unload = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(unload);
+  expect(unload.defaultPrevented).toBe(false);
+});
+
+test('a failed collection never appears successful and stays retryable', async () => {
+  const collect = vi.fn().mockRejectedValue(new Error('offline'));
+  renderPanel({
+    load: async () => shoppingRun,
+    announce: async () => run,
+    cancel: async () => run,
+    collect,
+  });
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Everything collected' }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Could not update the run',
+  );
+  expect(screen.queryByText('Run collected.')).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Everything collected' }),
+  ).toBeEnabled();
+});
+
+test('collection opens the run summary and closing early stays on the postcard', async () => {
+  window.history.replaceState({}, '', '/runs');
+  const collect = vi.fn(async () => ({
+    ...shoppingRun,
+    status: 'collected' as const,
+    ended_at: '2026-11-23T10:00:00Z',
+  }));
+  const close = vi.fn(async () => shoppingRun);
+  let active: OfficeRun = { ...run, shopping: [] };
+  renderPanel({
+    load: async () => active,
+    announce: async () => run,
+    cancel: async () => run,
+    close,
+    collect,
+  });
+  const closeButton = await screen.findByRole('button', {
+    name: 'Close requests now',
+  });
+  active = shoppingRun;
+  await userEvent.click(closeButton);
+  expect(close).toHaveBeenCalled();
+  expect(window.location.pathname).toBe('/runs');
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Everything collected' }),
+  );
+  await waitFor(() => expect(window.location.pathname).toBe('/runs/run-1'));
+  window.history.replaceState({}, '', '/');
 });
 
 test('loads more run summaries and opens retained outcome details', async () => {

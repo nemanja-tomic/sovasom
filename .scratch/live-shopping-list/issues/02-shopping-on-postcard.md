@@ -1,6 +1,6 @@
 # 02: Move shopping onto the active-run postcard
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01 — [Show the live shopping list while requests are open](01-live-list-while-accepting.md)
 
 Parent: [Live shopping list on the active-run postcard](../spec.md)

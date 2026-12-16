@@ -280,16 +280,11 @@ test('administrator hands off a credential and manages office membership across 
       shopping.locator('summary').filter({ hasText: `1 × ${item}` }),
     ).toBeVisible();
     await removeAndRestore();
-    await page
-      .getByRole('link', { name: 'Runner’s list', exact: true })
-      .click();
     await page.reload();
     await expect(
       shopping.locator('summary').filter({ hasText: `1 × ${item}` }),
     ).toBeVisible();
-    await shopping
-      .getByRole('button', { name: 'Everything collected' })
-      .click();
+    await page.getByRole('button', { name: 'Everything collected' }).click();
     await expect(
       page
         .getByRole('region', { name: 'Run details' })

@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { ShopList } from '@/runs/ShopList/ShopList';
 import type { ShoppingGroup } from '@/shared/api/api';
 
@@ -66,4 +66,41 @@ test('shows the heading and an empty message without per-shop lines', () => {
   expect(screen.getByRole('heading', { name: 'Shopping list' })).toBeVisible();
   expect(screen.getByText('No requests submitted yet.')).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'Coffee shop' })).toBeNull();
+});
+
+test('editable mode shows counts, validates per-line quantities and reports saves and discards', async () => {
+  const onSave = vi.fn();
+  const onDiscard = vi.fn();
+  const onChange = vi.fn();
+  const editing = { drafts: {}, onChange, onSave, onDiscard };
+  const { rerender } = render(<ShopList lines={[line]} editing={editing} />);
+  expect(screen.getAllByText('0 unavailable · 3 to collect')[0]).toBeVisible();
+  expect(
+    screen.queryByRole('button', {
+      name: 'Discard unavailable quantity changes',
+    }),
+  ).toBeNull();
+  await userEvent.click(screen.getByText('3 × Espresso · blend'));
+  const label =
+    'Unavailable quantity for House espresso requested by Sample colleague';
+  await userEvent.click(
+    screen.getByRole('button', { name: /Save unavailable quantity for/ }),
+  );
+  expect(onSave).toHaveBeenCalledWith('request-1', 'line-1', 0);
+  rerender(
+    <ShopList
+      lines={[line]}
+      editing={{ ...editing, drafts: { 'line-1': '4' } }}
+    />,
+  );
+  expect(screen.getByRole('spinbutton', { name: label })).toHaveValue(4);
+  expect(
+    screen.getByRole('button', { name: /Save unavailable quantity for/ }),
+  ).toBeDisabled();
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Discard unavailable quantity changes',
+    }),
+  );
+  expect(onDiscard).toHaveBeenCalled();
 });

@@ -68,3 +68,40 @@ type Story = StoryObj<typeof meta>;
 
 export const ReadOnly: Story = {};
 export const Empty: Story = { args: { lines: [] } };
+export const Editable: Story = {
+  args: {
+    notice: undefined,
+    editing: {
+      drafts: {},
+      onChange: () => {},
+      onSave: () => {},
+      onDiscard: () => {},
+    },
+  },
+};
+export const EditableWithDraft: Story = {
+  args: {
+    notice: undefined,
+    editing: {
+      drafts: { 'request-1-line': '5' },
+      onChange: () => {},
+      onSave: () => {},
+      onDiscard: () => {},
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByText('3 × Espresso · blend'));
+  },
+};
+export const EditablePending: Story = {
+  args: {
+    notice: undefined,
+    editing: {
+      drafts: {},
+      pending: 'unavailable',
+      onChange: () => {},
+      onSave: () => {},
+      onDiscard: () => {},
+    },
+  },
+};

@@ -108,6 +108,26 @@ export function RunsPanel({
   const setConfirmCancel = (cancellation: OfficeRun | undefined) =>
     updateForm({ cancellation });
   const setReason = (reason: string) => updateForm({ reason });
+  const [storedUnavailable, setUnavailableDrafts] = useVisitDraft<
+    Record<string, Record<string, string>>
+  >(`shopping:${accountId}`);
+  const unavailableDrafts = storedUnavailable?.[run?.id ?? ''] ?? {};
+  function updateUnavailable(
+    runId: string,
+    change: (lines: Record<string, string>) => Record<string, string>,
+  ) {
+    setUnavailableDrafts((previous) => {
+      const lines = change(previous?.[runId] ?? {});
+      const next = { ...previous };
+      if (Object.keys(lines).length) next[runId] = lines;
+      else delete next[runId];
+      return Object.keys(next).length ? next : undefined;
+    });
+  }
+  const clearUnavailable = useRef(setUnavailableDrafts);
+  useEffect(() => {
+    clearUnavailable.current = setUnavailableDrafts;
+  });
   const refreshSequence = useRef(0);
   const saving = useRef(false);
   const invalidateRefresh = useCallback(() => {
@@ -120,6 +140,7 @@ export function RunsPanel({
       const latest = await actions.load();
       if (sequence !== refreshSequence.current) return;
       setRun(latest);
+      if (latest?.status !== 'shopping') clearUnavailable.current(undefined);
       setRefreshError('');
     } catch (problem) {
       if (sequence !== refreshSequence.current) return;
@@ -168,6 +189,7 @@ export function RunsPanel({
     action: keyof typeof pendingLabels,
     save: () => Promise<OfficeRun>,
     message: string,
+    onSaved?: () => void,
   ) {
     if (saving.current) return;
     saving.current = true;
@@ -183,6 +205,8 @@ export function RunsPanel({
           : { ...updated, shopping: updated.shopping ?? previous?.shopping },
       );
       setNotice(updated.status === 'cancelled' ? 'Run cancelled.' : message);
+      if (isTerminal(updated)) setUnavailableDrafts(undefined);
+      else onSaved?.();
       if (isTerminal(updated))
         setForms((previous) => {
           const next = { ...previous };
@@ -191,10 +215,7 @@ export function RunsPanel({
         });
       else if (action === 'deadline')
         updateForm({ deadline: undefined, minutes: undefined });
-      if ((action === 'cancel' || action === 'close') && isTerminal(updated))
-        navigate(`/runs/${updated.id}`);
-      else if (action === 'close' && updated.status === 'shopping')
-        navigate(`/runs/${updated.id}/shopping`);
+      if (isTerminal(updated)) navigate(`/runs/${updated.id}`);
     } catch (problem) {
       if (
         action === 'announce' &&
@@ -393,10 +414,54 @@ export function RunsPanel({
               notice={`Requests still open — list may change until ${closeTime}`}
             />
           )}
-          {run.status === 'shopping' && isRunner && (
-            <ScreenLink href={`/runs/${run.id}/shopping`}>
-              Runner’s list
-            </ScreenLink>
+          {run.status === 'shopping' && isRunner && run.shopping && (
+            <>
+              <ShopList
+                lines={run.shopping}
+                editing={{
+                  drafts: unavailableDrafts,
+                  pending,
+                  onChange: (lineId, value) =>
+                    updateUnavailable(run.id, (lines) => ({
+                      ...lines,
+                      [lineId]: value,
+                    })),
+                  onSave: (requestId, lineId, quantity) =>
+                    void mutate(
+                      'unavailable',
+                      () =>
+                        actions.setUnavailable(
+                          run,
+                          requestId,
+                          lineId,
+                          quantity,
+                        ),
+                      'Unavailable quantity saved.',
+                      () =>
+                        updateUnavailable(run.id, (lines) => {
+                          const next = { ...lines };
+                          delete next[lineId];
+                          return next;
+                        }),
+                    ),
+                  onDiscard: () => updateUnavailable(run.id, () => ({})),
+                }}
+              />
+              <Button
+                disabled={!!pending}
+                onClick={() =>
+                  void mutate(
+                    'collect',
+                    () => actions.collect(run),
+                    'Run collected.',
+                  )
+                }
+              >
+                {pending === 'collect'
+                  ? pendingLabels.collect
+                  : 'Everything collected'}
+              </Button>
+            </>
           )}
           {requestActions && (
             <RequestPanel

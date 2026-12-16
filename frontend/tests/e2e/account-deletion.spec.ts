@@ -85,10 +85,7 @@ test('account deletion ends sessions and anonymizes shared history', async ({
       request.getByText('Submitted request', { exact: true }),
     ).toBeVisible();
     await active.getByRole('button', { name: 'Close requests now' }).click();
-    await page
-      .getByRole('region', { name: 'Shopping list' })
-      .getByRole('button', { name: 'Everything collected' })
-      .click();
+    await page.getByRole('button', { name: 'Everything collected' }).click();
     const details = page.getByRole('region', { name: 'Run details' });
     await expect(details.getByText('Collected', { exact: true })).toBeVisible();
     const sharedPath = `${origin}/api/office/runs/${sharedRun.id}`;

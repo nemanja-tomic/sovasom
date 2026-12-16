@@ -1,5 +1,5 @@
 import { AnnouncementScreen } from '@/runs/AnnouncementScreen/AnnouncementScreen';
-import { ShoppingScreen } from '@/runs/ShoppingScreen/ShoppingScreen';
+import { ShoppingRedirect } from '@/runs/ShoppingRedirect/ShoppingRedirect';
 import { RequestScreen } from '@/requests/RequestScreen/RequestScreen';
 import { RunHistory, RunDetails } from '@/runs/RunScreens/RunScreens';
 import { useScreen } from '@/shared/navigation/navigation';
@@ -239,11 +239,10 @@ export function App() {
                     announce={runActions.announce}
                   />
                 ) : shoppingRun ? (
-                  <ShoppingScreen
+                  <ShoppingRedirect
+                    key={shoppingRun}
                     id={shoppingRun}
-                    accountId={state.identity.account.id}
-                    administrator={state.identity.account.is_administrator}
-                    actions={runActions}
+                    load={runActions.detail}
                   />
                 ) : requestScreen ? (
                   <RequestScreen

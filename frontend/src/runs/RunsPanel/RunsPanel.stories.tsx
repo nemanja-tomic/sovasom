@@ -206,6 +206,129 @@ export const Shopping: Story = {
     actions: { ...actions, load: async () => shopping },
   },
 };
+export const ShoppingUnavailableOutcome: Story = {
+  render: (args) => {
+    let current = shopping;
+    return (
+      <RunsPanel
+        {...args}
+        actions={{
+          ...actions,
+          load: async () => current,
+          setUnavailable: async (active, requestId, lineId, quantity) => {
+            current = {
+              ...active,
+              revision: active.revision + 1,
+              shopping: current.shopping?.map((group) => {
+                const contributions = group.contributions.map(
+                  (contribution) => {
+                    const lines = contribution.lines.map((line) =>
+                      contribution.request_id === requestId &&
+                      line.id === lineId
+                        ? {
+                            ...line,
+                            unavailable_quantity: quantity,
+                            collect_quantity: line.quantity - quantity,
+                          }
+                        : line,
+                    );
+                    const unavailable_quantity = lines.reduce(
+                      (sum, line) => sum + line.unavailable_quantity,
+                      0,
+                    );
+                    return {
+                      ...contribution,
+                      lines,
+                      unavailable_quantity,
+                      collect_quantity:
+                        contribution.quantity - unavailable_quantity,
+                    };
+                  },
+                );
+                const unavailable_quantity = contributions.reduce(
+                  (sum, line) => sum + line.unavailable_quantity,
+                  0,
+                );
+                return {
+                  ...group,
+                  contributions,
+                  unavailable_quantity,
+                  collect_quantity: group.quantity - unavailable_quantity,
+                };
+              }),
+            };
+            return current;
+          },
+        }}
+      />
+    );
+  },
+};
+export const ShoppingUnavailableRecorded: Story = {
+  args: {
+    actions: {
+      ...actions,
+      load: async () => ({
+        ...shopping,
+        shopping: shopping.shopping?.map((group, index) =>
+          index === 0
+            ? {
+                ...group,
+                unavailable_quantity: 1,
+                collect_quantity: group.quantity - 1,
+              }
+            : group,
+        ),
+      }),
+    },
+  },
+};
+export const ShoppingUnavailableDraft: Story = {
+  args: { actions: { ...actions, load: async () => shopping } },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByText('3 × Espresso · blend'));
+    const quantity = canvas.getByRole('spinbutton', {
+      name: 'Unavailable quantity for Espresso requested by Sample colleague',
+    });
+    await userEvent.clear(quantity);
+    await userEvent.type(quantity, '1');
+  },
+};
+export const ShoppingCollectionPending: Story = {
+  args: {
+    actions: {
+      ...actions,
+      load: async () => shopping,
+      collect: () => new Promise(() => {}),
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Everything collected' }),
+    );
+    await canvas.findByRole('button', { name: 'Marking collected…' });
+  },
+};
+export const ShoppingCollectionRejected: Story = {
+  args: {
+    actions: {
+      ...actions,
+      load: async () => shopping,
+      collect: async () => {
+        throw new ApiError(
+          409,
+          'This run changed. Review the current list and try again.',
+        );
+      },
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Everything collected' }),
+    );
+    await canvas.findByRole('alert');
+  },
+};
 export const DurationValidation: Story = {
   render: (args) => (
     <AnnouncementScreen
@@ -381,7 +504,7 @@ export const StaleAction: Story = {
       await canvas.findByRole('button', { name: 'Close requests now' }),
     );
     await canvas.findByRole('alert');
-    await canvas.findByRole('link', { name: 'Runner’s list' });
+    await canvas.findByRole('button', { name: 'Everything collected' });
   },
 };
 
