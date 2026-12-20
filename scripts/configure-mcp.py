@@ -76,7 +76,7 @@ def main():
                 raise ValueError("--windows requires native Windows Python.")
             install_windows_tokens(tokens)
             print("Saved MCP tokens as Windows user environment variables.")
-            print("Fully quit and relaunch Codex from a fresh terminal or the Start menu.")
+            print("Fully quit and relaunch Codex or Claude Code from a new terminal or Start menu.")
             return
         default_profile = Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc"
         profile = (args.zshrc or default_profile).expanduser().resolve()
@@ -101,7 +101,7 @@ def main():
             print("MCP exports are already up to date.")
     except (OSError, ValueError) as error:
         parser.exit(1, f"Onboarding failed: {error}\n")
-    print("Open a new terminal, then launch codex from the repository.")
+    print("Open a new terminal, then launch codex or claude from the repository.")
 
 
 if __name__ == "__main__":

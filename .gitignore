@@ -1,4 +1,9 @@
 .playwright-mcp/
+
+# Personal Claude Code overrides
+.claude/settings.local.json
+CLAUDE.local.md
+
 .scratch/private/
 .vscode/
 # Python bytecode and compiled extensions
