@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Architecture review: sovasom backend</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose", flowchart: { curve: "basis" } });
+</script>
+<style>
+  .seam { border-style: dashed !important; }
+  .deep { background: linear-gradient(135deg, #0f172a, #1e293b); color: #e2e8f0; }
+  .lbl { font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; }
+  .diagram { min-height: 300px; }
+  pre.mermaid { background: transparent; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; background: #f1f5f9; padding: 0 .25rem; border-radius: .2rem; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-6xl mx-auto px-6 py-12 space-y-14">
+
+<header class="space-y-4">
+  <p class="lbl text-slate-500">Architecture review · 20 December 2026</p>
+  <h1 class="font-serif text-4xl">sovasom backend: FastAPI · SQLAlchemy · Alembic</h1>
+  <p class="text-slate-600 max-w-3xl">Scope: <code>backend/office</code> (~2,400 lines of application code), <code>backend/migrations</code>, root <code>pyproject.toml</code>, <code>Dockerfile.backend</code>, compose files. Part&nbsp;1 covers the deepening candidates. Part&nbsp;2 is the standards checklist you asked for. No ADRs exist yet (<code>docs/adr/</code> is absent), so nothing here conflicts with a recorded decision.</p>
+  <div class="flex flex-wrap gap-4 text-xs text-slate-600 pt-2">
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 border-2 border-slate-400 bg-white"></span>module</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-0 border-t-2 border-dashed border-slate-500"></span>seam</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-0 border-t-2 border-red-600"></span>leakage</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 deep rounded-sm"></span>deep module</span>
+  </div>
+  <div class="grid grid-cols-2 md:grid-cols-5 gap-3 pt-4">
+    <div class="rounded-lg bg-white border border-slate-200 p-3"><div class="text-2xl font-serif">46</div><div class="lbl text-slate-500">db.commit() in routes</div></div>
+    <div class="rounded-lg bg-white border border-slate-200 p-3"><div class="text-2xl font-serif">56</div><div class="lbl text-slate-500">HTTPException raises, 8 inside domain helpers</div></div>
+    <div class="rounded-lg bg-white border border-slate-200 p-3"><div class="text-2xl font-serif">7</div><div class="lbl text-slate-500">run revision bumps, 4 files</div></div>
+    <div class="rounded-lg bg-white border border-slate-200 p-3"><div class="text-2xl font-serif">98/108</div><div class="lbl text-slate-500">functions missing type annotations</div></div>
+    <div class="rounded-lg bg-white border border-slate-200 p-3"><div class="text-2xl font-serif">0</div><div class="lbl text-slate-500">log statements</div></div>
+  </div>
+</header>
+
+<!-- ============================ PART 1 ============================ -->
+<section id="candidates" class="space-y-12">
+<h2 class="font-serif text-3xl border-b border-slate-300 pb-2">Part 1: Deepening candidates</h2>
+
+<!-- ---------- Candidate 1 ---------- -->
+<article id="c1" class="rounded-2xl bg-white border border-slate-200 shadow-sm p-8 space-y-6">
+  <div class="flex flex-wrap items-center gap-3">
+    <h3 class="font-serif text-2xl">1. Deepen the Run lifecycle module</h3>
+    <span class="rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold px-3 py-1">Strong</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 text-xs px-3 py-1">local-substitutable (Postgres)</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700 grid md:grid-cols-2 gap-x-6">
+    <li>runs/routes.py: announce, change_deadline, close_run, collect_run, cancel_run, record_unavailable_quantity, require_run</li>
+    <li>runs/lifecycle.py: close_requests, cancel_active_run, close_due_runs</li>
+    <li>accounts/colleagues.py: apply_membership_removal, delete_account</li>
+    <li>requests/routes.py: require_open_run</li>
+    <li>notifications/delivery.py: enqueue_joined_update (called from 4 places)</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-red-600 mb-2">Before: transitions spread across 4 files</p>
+      <pre class="mermaid">
+flowchart LR
+  R[runs/routes.py] -->|status, revision, closes_at| RUN[(Run row)]
+  L[runs/lifecycle.py] -->|status, revision| RUN
+  C[accounts/colleagues.py] -->|UPDATE revision| RUN
+  Q[requests/routes.py] -->|close_due_runs| L
+  R -->|due_at| J[(RunCloseJob)]
+  L -->|completed_at| J
+  R -->|due_at, expires_at| D[(Delivery)]
+  R -->|enqueue| N[notifications.delivery]
+  L -.lazy import.-> N
+  C --> L
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#991b1b;
+  class C,Q leak
+      </pre>
+    </div>
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-emerald-700 mb-2">After: one module owns every transition</p>
+      <div class="flex flex-col items-center gap-3 pt-2">
+        <div class="flex gap-2 text-xs">
+          <span class="border border-slate-300 rounded px-2 py-1">runs routes</span>
+          <span class="border border-slate-300 rounded px-2 py-1">requests routes</span>
+          <span class="border border-slate-300 rounded px-2 py-1">membership</span>
+          <span class="border border-slate-300 rounded px-2 py-1">worker</span>
+        </div>
+        <div class="text-slate-400">↓ ↓ ↓ ↓</div>
+        <div class="w-full border-t-2 border-dashed border-slate-500 text-center lbl text-slate-500 pt-1">seam: run lifecycle interface</div>
+        <div class="deep w-full rounded-xl p-5 border-4 border-slate-900">
+          <p class="lbl text-emerald-300 mb-3">Run lifecycle (deep)</p>
+          <div class="grid grid-cols-2 gap-2 text-xs opacity-70">
+            <span class="border border-slate-500 rounded px-2 py-1">state machine: accepting → shopping → collected / cancelled</span>
+            <span class="border border-slate-500 rounded px-2 py-1">revision + stale-revision check</span>
+            <span class="border border-slate-500 rounded px-2 py-1">closing deadline + RunCloseJob</span>
+            <span class="border border-slate-500 rounded px-2 py-1">closing reminder rescheduling</span>
+            <span class="border border-slate-500 rounded px-2 py-1">joined-update enqueueing</span>
+            <span class="border border-slate-500 rounded px-2 py-1">settle due runs (lazy close)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><p class="lbl text-slate-500 mb-1">Problem</p><p>The Run state machine has no home. Status, revision, closing deadline, close job and notification side effects are changed by hand in 4 files. <code>collect_run</code> sets <code>status</code> directly, <code>delete_account</code> bumps <code>revision</code> with a raw <code>UPDATE</code>, and <code>change_deadline</code> rewrites Delivery rows from inside a route.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Solution</p><p>One Run lifecycle module owns every transition and its side effects. Routes, membership removal and the worker call it and translate its domain errors. Guards such as permission, ended run, stale revision and required phase move behind the interface.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Wins</p><ul class="list-disc pl-5 space-y-1">
+      <li>Locality: one place per transition</li>
+      <li>Revision bump can't be forgotten</li>
+      <li>Leverage: routes shrink to adapters</li>
+      <li>Tests hit transitions without HTTP</li>
+      <li>Removes the lifecycle→notifications import cycle</li>
+    </ul></div>
+  </div>
+</article>
+
+<!-- ---------- Candidate 2 ---------- -->
+<article id="c2" class="rounded-2xl bg-white border border-slate-200 shadow-sm p-8 space-y-6">
+  <div class="flex flex-wrap items-center gap-3">
+    <h3 class="font-serif text-2xl">2. Make transactions and domain errors cross one seam</h3>
+    <span class="rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold px-3 py-1">Strong</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 text-xs px-3 py-1">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>accounts/routes.py: database(): bare session, no commit or rollback policy</li>
+    <li>runs/routes.py: require_run commits before each of 5 raises</li>
+    <li>runs/lifecycle.py: close_due_runs(commit: bool)</li>
+    <li>accounts/colleagues.py, requests/routes.py: HTTPException raised from domain helpers</li>
+    <li>app.py: RequestValidationError handler</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-red-600 mb-3">Before: every handler hand-rolls the unit of work</p>
+      <div class="space-y-1 text-xs font-mono">
+        <div class="h-9 border-l-4 border-red-400 bg-red-50 px-3 flex items-center">route: close_due_runs(commit=False)</div>
+        <div class="h-9 border-l-4 border-red-400 bg-red-50 px-3 flex items-center">guard fails → db.commit() → raise HTTPException</div>
+        <div class="h-9 border-l-4 border-red-400 bg-red-50 px-3 flex items-center">guard fails → db.commit() → raise HTTPException</div>
+        <div class="h-9 border-l-4 border-red-400 bg-red-50 px-3 flex items-center">domain helper → raise HTTPException(409) ⟵ HTTP leaks inward</div>
+        <div class="h-9 border-l-4 border-red-400 bg-red-50 px-3 flex items-center">mutate → db.commit() → serialize (extra queries after commit)</div>
+        <div class="h-9 border-l-4 border-amber-400 bg-amber-50 px-3 flex items-center">422 handler → "Check the supplied values." (field messages discarded)</div>
+      </div>
+    </div>
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-emerald-700 mb-3">After: two thick bands, one rule each</p>
+      <div class="space-y-3 text-xs">
+        <div class="deep rounded-lg p-4 border-4 border-slate-900">
+          <p class="lbl text-emerald-300">Unit of work (dependency with yield)</p>
+          <p class="opacity-80 mt-1">Commit on success, roll back on error. Settling due runs commits in its own transaction first, so no handler commits before raising.</p>
+        </div>
+        <div class="border-t-2 border-dashed border-slate-500 text-center lbl text-slate-500 pt-1">seam: domain errors → HTTP</div>
+        <div class="deep rounded-lg p-4 border-4 border-slate-900">
+          <p class="lbl text-emerald-300">Error translation (one exception handler)</p>
+          <p class="opacity-80 mt-1">Typed domain errors such as RunEnded, StaleRevision, LastAdministrator and EmailTaken map to status, a stable <code class="bg-slate-700">code</code> and a message. Validation errors keep the field and its message.</p>
+        </div>
+        <div class="h-9 border-l-4 border-emerald-500 bg-emerald-50 px-3 flex items-center text-slate-800 font-mono">route: call module → return response model</div>
+      </div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><p class="lbl text-slate-500 mb-1">Problem</p><p>Transaction ownership is spread across 46 <code>commit()</code> calls. <code>close_due_runs</code> mutates state on reads, so every early exit must commit before it raises. Domain helpers raise <code>HTTPException</code>, which ties them to HTTP even when the CLI or the worker calls them. The global 422 handler throws away messages like "Enter a valid email." that the validators produce. <code>edit_profile</code> repeats the strip check by hand to work around this.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Solution</p><p>The session dependency owns commit and rollback. Due-run settling runs as its own step. Domain modules raise typed errors, and one handler translates them, so the frontend can branch on a stable <code>code</code> instead of matching prose.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Wins</p><ul class="list-disc pl-5 space-y-1">
+      <li>~40 commit calls deleted</li>
+      <li>Domain modules stop importing FastAPI</li>
+      <li>Validator messages reach the user</li>
+      <li>Locality: one error→status table</li>
+      <li>Partial-commit bugs become impossible</li>
+    </ul></div>
+  </div>
+</article>
+
+<!-- ---------- Candidate 3 ---------- -->
+<article id="c3" class="rounded-2xl bg-white border border-slate-200 shadow-sm p-8 space-y-6">
+  <div class="flex flex-wrap items-center gap-3">
+    <h3 class="font-serif text-2xl">3. Deepen Office membership access into one dependency</h3>
+    <span class="rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold px-3 py-1">Strong</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 text-xs px-3 py-1">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>accounts/routes.py: database, current_session, authenticated_member, office_member, locked_office_member, check_temporary_expiry</li>
+    <li>accounts/colleagues.py: administrator · menus/routes.py: maintainer</li>
+    <li>runs/routes.py: require_run(allow_admin), history, run_detail: inline <code>db.get(Grant, …)</code></li>
+    <li>notifications/delivery.py: eligible(): a fifth copy of the access rules</li>
+    <li>app.py: CSRF middleware, a second copy of the current_session CSRF check</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-red-600 mb-2">Before: a chain of shallow dependencies, re-fetching the same rows</p>
+      <pre class="mermaid">
+flowchart TB
+  S[current_session<br/>get Session + Account] --> A[authenticated_member<br/>get Membership + Account again]
+  A --> O[office_member<br/>temp-password check]
+  O --> L[locked_office_member<br/>lock Installation, re-get all 3]
+  L --> AD[administrator<br/>get Grant]
+  L --> MM[maintainer<br/>get Grant]
+  L --> RR[require_run / history / run_detail<br/>get Grant inline ×3]
+  E[delivery.eligible<br/>re-implements the chain]:::leak
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#991b1b;
+  class RR leak
+      </pre>
+    </div>
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-emerald-700 mb-2">After</p>
+      <div class="flex gap-4 items-stretch pt-2">
+        <div class="flex flex-col gap-2 text-xs justify-center">
+          <span class="border border-slate-300 rounded px-2 py-1">Member</span>
+          <span class="border border-slate-300 rounded px-2 py-1">LockedMember</span>
+          <span class="border border-slate-300 rounded px-2 py-1">Administrator</span>
+          <span class="border border-slate-300 rounded px-2 py-1">MenuMaintainer</span>
+          <span class="border border-slate-300 rounded px-2 py-1">push eligibility</span>
+        </div>
+        <div class="border-l-2 border-dashed border-slate-500"></div>
+        <div class="deep flex-1 rounded-xl p-5 border-4 border-slate-900">
+          <p class="lbl text-emerald-300 mb-2">Office access (deep)</p>
+          <p class="text-xs opacity-80 mb-3">Loads session, account, membership and roles once, returns a typed access context with a roles set, and applies the lock only when asked.</p>
+          <div class="grid grid-cols-2 gap-2 text-xs opacity-60">
+            <span class="border border-slate-500 rounded px-2 py-1">session validity</span>
+            <span class="border border-slate-500 rounded px-2 py-1">CSRF binding</span>
+            <span class="border border-slate-500 rounded px-2 py-1">temporary password</span>
+            <span class="border border-slate-500 rounded px-2 py-1">roles (StrEnum)</span>
+            <span class="border border-slate-500 rounded px-2 py-1">office lock</span>
+            <span class="border border-slate-500 rounded px-2 py-1">"may receive push"</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><p class="lbl text-slate-500 mb-1">Problem</p><p>The access rules are duplicated in 5 places with 4 different 401/403 messages. Each step re-fetches rows the step before already loaded. Role checks are string-keyed <code>db.get(Grant, (id, "administrator"))</code> calls scattered across features. Every feature imports <code>database</code> from <code>accounts/routes.py</code>, so the accounts HTTP module has become the shared dependency hub.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Solution</p><p>One Office access module, in its own file, owns session, membership, roles and locking. It exposes a few <code>Annotated</code> dependency aliases. Push eligibility asks the same module instead of re-implementing it.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Wins</p><ul class="list-disc pl-5 space-y-1">
+      <li>Locality: one access rulebook</li>
+      <li>Fewer queries per request</li>
+      <li>Role typos caught by types</li>
+      <li>accounts/routes.py stops being a hub</li>
+    </ul></div>
+  </div>
+  <div class="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm"><b>Decide and record as an ADR:</b> <code>locked_office_member</code> takes <code>SELECT … FOR UPDATE</code> on the single <code>Installation</code> row, which acts as an office-wide mutex. It is used by 21 handlers, including <b>GET</b> <code>/runs/active</code> and <code>/runs/{id}</code>, which the frontend polls every 5&nbsp;s. Every poll from every colleague therefore waits on one lock. At office scale this is a defensible choice, but it is load-bearing and undocumented. Either record it or move reads to unlocked access.</div>
+</article>
+
+<!-- ---------- Candidate 4 ---------- -->
+<article id="c4" class="rounded-2xl bg-white border border-slate-200 shadow-sm p-8 space-y-6">
+  <div class="flex flex-wrap items-center gap-3">
+    <h3 class="font-serif text-2xl">4. Make response schemas the HTTP interface</h3>
+    <span class="rounded-full bg-amber-100 text-amber-800 text-xs font-semibold px-3 py-1">Worth exploring</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 text-xs px-3 py-1">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>runs/routes.py: serialize_run · runs/details.py: shopping_list, retained_requests</li>
+    <li>requests/routes.py: load_request_summary · accounts/profiles.py: account_profile</li>
+    <li>app.py: FastAPI(docs_url=None, redoc_url=None, openapi_url=None)</li>
+    <li>frontend/src/shared/api/api.ts: hand-written TS types mirroring the dicts</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-red-600 mb-3">Before: mass diagram of the response contract</p>
+      <div class="flex items-end gap-8 h-56 px-4">
+        <div class="flex flex-col items-center gap-1"><div class="w-16 bg-red-200 border border-red-400" style="height:170px"></div><span class="lbl text-slate-500">hand-built dicts</span></div>
+        <div class="flex flex-col items-center gap-1"><div class="w-16 bg-red-200 border border-red-400" style="height:150px"></div><span class="lbl text-slate-500">hand-written TS</span></div>
+        <div class="flex flex-col items-center gap-1"><div class="w-16 bg-slate-200 border border-slate-400" style="height:8px"></div><span class="lbl text-slate-500">schema</span></div>
+      </div>
+      <p class="text-xs text-slate-500 mt-2">Two copies of every shape, kept in sync by hand. Money is formatted with <code>format(x, ".2f")</code> in 4 places. Only menus declares a <code>response_model</code>.</p>
+    </div>
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-emerald-700 mb-3">After</p>
+      <div class="flex items-end gap-8 h-56 px-4">
+        <div class="flex flex-col items-center gap-1"><div class="w-16 deep border-4 border-slate-900" style="height:170px"></div><span class="lbl text-slate-500">Pydantic models</span></div>
+        <div class="flex flex-col items-center gap-1"><div class="w-16 bg-emerald-200 border border-emerald-500" style="height:40px"></div><span class="lbl text-slate-500">OpenAPI</span></div>
+        <div class="flex flex-col items-center gap-1"><div class="w-16 bg-slate-100 border border-dashed border-slate-400" style="height:150px"></div><span class="lbl text-slate-500">generated TS</span></div>
+      </div>
+      <p class="text-xs text-slate-500 mt-2">Return types become response models, a single <code>Money</code> type serializes as a string, and the frontend client is generated. Serve the schema in dev or at build time only.</p>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><p class="lbl text-slate-500 mb-1">Problem</p><p>Responses are untyped dicts, so FastAPI can't validate or filter them, and Pydantic's Rust serializer isn't used. Because OpenAPI is switched off everywhere, the frontend has to restate each shape by hand. Leaking a field, for example <code>email</code> in <code>account_profile</code> on lists, is one dict key away.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Solution</p><p>Pydantic response models (<code>from_attributes</code>) as return types. Enable OpenAPI behind a setting or export it in CI. Generate the TS client from it.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Wins</p><ul class="list-disc pl-5 space-y-1">
+      <li>Leverage: one shape, two languages</li>
+      <li>Drift caught at build time</li>
+      <li>Output filtering by default</li>
+      <li>Delete 4 money formatters</li>
+    </ul></div>
+  </div>
+</article>
+
+<!-- ---------- Candidate 5 ---------- -->
+<article id="c5" class="rounded-2xl bg-white border border-slate-200 shadow-sm p-8 space-y-6">
+  <div class="flex flex-wrap items-center gap-3">
+    <h3 class="font-serif text-2xl">5. Split push delivery into category policies behind the transport seam</h3>
+    <span class="rounded-full bg-amber-100 text-amber-800 text-xs font-semibold px-3 py-1">Worth exploring</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 text-xs px-3 py-1">ports &amp; adapters (real seam: 2 adapters)</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>notifications/delivery.py: deliver_pending (150 lines, <code># noqa: C901</code>), reconcile_reminders, eligible, enqueue_*</li>
+    <li>notifications/recording.py, runs/worker.py: two loops duplicating each other</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-red-600 mb-3">Before: one function, three categories interleaved</p>
+      <div class="border-2 border-red-400 rounded-lg p-3 space-y-2 text-xs font-mono">
+        <div class="lbl text-red-600">deliver_pending()</div>
+        <div class="bg-red-50 px-2 py-1">claim + lease</div>
+        <div class="bg-red-50 px-2 py-1">if expired / attempts / eligible / run status…</div>
+        <div class="bg-red-50 px-2 py-1">if category == "joined_updates": expected-status table…</div>
+        <div class="bg-red-50 px-2 py-1">if category == "closing_reminders": reschedule, attempts -= 1…</div>
+        <div class="bg-red-50 px-2 py-1">payload = …; if new_runs / elif closing / elif joined…</div>
+        <div class="bg-red-50 px-2 py-1">lazy import RequestLine</div>
+        <div class="bg-red-50 px-2 py-1">transport(); except Exception: 503 (silently)</div>
+        <div class="bg-red-50 px-2 py-1">retry / backoff / delete subscription</div>
+      </div>
+    </div>
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-emerald-700 mb-3">After</p>
+      <div class="space-y-3 text-xs">
+        <div class="deep rounded-lg p-3 border-4 border-slate-900">
+          <p class="lbl text-emerald-300">Delivery engine</p>
+          <p class="opacity-80">claim → ask policy → send → retry / back off / prune</p>
+        </div>
+        <div class="border-t-2 border-dashed border-slate-500 text-center lbl text-slate-500 pt-1">internal seam: category policy</div>
+        <div class="grid grid-cols-3 gap-2">
+          <div class="border-2 border-slate-400 rounded p-2 text-center">New run</div>
+          <div class="border-2 border-slate-400 rounded p-2 text-center">Closing reminder</div>
+          <div class="border-2 border-slate-400 rounded p-2 text-center">Joined update</div>
+        </div>
+        <div class="border-t-2 border-dashed border-slate-500 text-center lbl text-slate-500 pt-1">external seam: transport</div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="border-2 border-slate-400 rounded p-2 text-center">WebPushTransport</div>
+          <div class="border-2 border-slate-400 rounded p-2 text-center">Recording transport</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><p class="lbl text-slate-500 mb-1">Problem</p><p>Retry mechanics, per-category business rules and payload copy are tangled in one function that the linter had to be told to ignore. Every enqueue scans <b>all</b> subscriptions and runs 3–4 <code>db.get</code> calls per row (an N+1). Transport failures are swallowed with no log.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Solution</p><p>Keep the transport seam, which is good. Pull each category's "still worth sending?" and "what to say" rules into a small policy module. The engine keeps claim, lease and retry. Eligibility becomes one joined query.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Wins</p><ul class="list-disc pl-5 space-y-1">
+      <li>Locality: one file per category</li>
+      <li>Engine tested once, policies cheaply</li>
+      <li>N+1 fan-out replaced by one query</li>
+      <li>Drop the C901 suppression</li>
+    </ul></div>
+  </div>
+</article>
+
+<!-- ---------- Candidate 6 ---------- -->
+<article id="c6" class="rounded-2xl bg-white border border-slate-200 shadow-sm p-8 space-y-6">
+  <div class="flex flex-wrap items-center gap-3">
+    <h3 class="font-serif text-2xl">6. Make <code>office</code> a real package with entry points and a lifespan</h3>
+    <span class="rounded-full bg-amber-100 text-amber-800 text-xs font-semibold px-3 py-1">Worth exploring</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 text-xs px-3 py-1">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>pyproject.toml: [tool.uv] package = false, pythonpath = ["backend"]</li>
+    <li>alembic.ini: prepend_sys_path · Dockerfile.backend: ENV PYTHONPATH · tests/conftest.py: PYTHONPATH in subprocess env</li>
+    <li>app.py, runs/worker.py, notifications/recording.py, setup.py, recover_administrator.py, migrations/env.py: 6 places that build Settings and an engine</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-red-600 mb-2">Before</p>
+      <pre class="mermaid">
+flowchart LR
+  P1[pytest pythonpath]:::leak --> O[office/*]
+  P2[alembic prepend_sys_path]:::leak --> O
+  P3[Docker PYTHONPATH]:::leak --> O
+  P4[conftest subprocess env]:::leak --> O
+  O --> S1[app: Settings + engine]
+  O --> S2[worker: Settings + engine]
+  O --> S3[setup: Settings + engine]
+  O --> S4[recover: Settings + engine]
+  O --> S5[env.py: Settings + engine]
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#991b1b;
+      </pre>
+    </div>
+    <div class="diagram rounded-lg border border-slate-200 p-4">
+      <p class="lbl text-emerald-700 mb-2">After</p>
+      <pre class="mermaid">
+flowchart LR
+  I[installed package<br/>uv_build] --> CLI[project.scripts<br/>office-setup · office-worker<br/>office-recover-admin]
+  I --> APP[create_app + lifespan<br/>engine open/dispose]
+  CLI --> R[(runtime: Settings + engine<br/>built once)]
+  APP --> R
+  classDef deep fill:#0f172a,color:#e2e8f0,stroke:#0f172a,stroke-width:3px;
+  class R deep
+      </pre>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><p class="lbl text-slate-500 mb-1">Problem</p><p>The code imports only because 4 different mechanisms add <code>backend/</code> to <code>sys.path</code>. Each process entry builds its own Settings and engine, and none disposes it. <code>main.py</code> creates an app at import time (the <code>[tool.fastapi]</code> entrypoint), while Docker runs <code>create_app --factory</code>, so there are two boot paths. Ruff can't tell that <code>office</code> is first-party, which is why import grouping differs between <code>requests/*.py</code> and the other modules.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Solution</p><p>Set <code>package = true</code> with a <code>uv_build</code> backend, add <code>[project.scripts]</code>, and give FastAPI a <code>lifespan</code> that owns the engine. Add one runtime builder shared by the app, the worker and the CLIs. Set Ruff <code>src = ["backend"]</code>.</p></div>
+    <div><p class="lbl text-slate-500 mb-1">Wins</p><ul class="list-disc pl-5 space-y-1">
+      <li>Delete 4 sys.path workarounds</li>
+      <li>One boot path to test</li>
+      <li>Clean engine shutdown</li>
+      <li>Consistent import sorting</li>
+    </ul></div>
+  </div>
+</article>
+</section>
+
+<!-- ============================ PART 2 ============================ -->
+<section id="standards" class="space-y-8">
+<h2 class="font-serif text-3xl border-b border-slate-300 pb-2">Part 2: Standards checklist</h2>
+<p class="text-sm text-slate-600 max-w-3xl">Findings by the categories you listed. <span class="rounded bg-red-100 text-red-800 px-1.5">High</span> = fix soon, <span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span> = below the usual industry standard, <span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span> = polish.</p>
+
+<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-5 text-sm space-y-1">
+  <p class="lbl text-emerald-800">Already at or above standard: keep these</p>
+  <ul class="list-disc pl-5 grid md:grid-cols-2 gap-x-6">
+    <li><b>pyproject + uv.lock instead of requirements.txt is already correct.</b> PEP 621 metadata, PEP 735 dependency groups, exact pins and a frozen lockfile are the current standard. There is no requirements file to migrate and no reason to add one.</li>
+    <li>Sync <code>def</code> handlers with sync SQLAlchemy: correct for this stack. Don't go async for its own sake.</li>
+    <li>Strong security baseline: Argon2, hashed session tokens, <code>__Host-</code> cookies, SameSite=Strict, double-submit CSRF plus Origin check, equal-cost login for unknown emails, push endpoint allow-list (no SSRF), <code>hide_parameters</code>, secrets redacted from errors.</li>
+    <li>Database-enforced invariants: CHECK constraints, a partial unique index for a single active run, optimistic <code>revision</code> concurrency.</li>
+    <li>Durable, leased, at-least-once job design with an outbox-style Delivery table, and a transport seam with 2 adapters.</li>
+    <li>Tests go through the HTTP interface against real Postgres, use template-DB cloning and xdist, and get an injectable clock.</li>
+    <li>Settings via pydantic-settings with <code>SecretStr</code>, <code>*_FILE</code> secrets and HTTPS origin validation.</li>
+  </ul>
+</div>
+
+<div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+<table class="w-full text-sm">
+<thead class="bg-slate-100 text-left"><tr><th class="p-3 w-40">Area</th><th class="p-3 w-20">Sev.</th><th class="p-3">Finding</th><th class="p-3 w-80">Recommendation</th></tr></thead>
+<tbody class="divide-y divide-slate-100 align-top">
+
+<tr class="bg-slate-50"><td colspan="4" class="p-2 lbl text-slate-500">Logging &amp; observability</td></tr>
+<tr><td class="p-3">No logging at all</td><td class="p-3"><span class="rounded bg-red-100 text-red-800 px-1.5">High</span></td><td class="p-3">No logger in <code>office/</code>, and uvicorn runs <code>--no-access-log</code>. Failed pushes (<code>except Exception: status = 503</code>), worker crashes, 5xx errors and lock waits leave no trace. There is no request ID or correlation ID.</td><td class="p-3">Stdlib <code>logging</code> with a JSON formatter configured once at startup, plus a redaction filter (you're careful about secrets). Log event names and IDs, never payloads. Add request-ID middleware. FastAPI's native OpenTelemetry (<code>fastapi[standard]</code>, <code>FASTAPI_OTEL_AUTO_CONFIGURE</code>) is an option once a collector exists.</td></tr>
+<tr><td class="p-3">Worker loop has no guard</td><td class="p-3"><span class="rounded bg-red-100 text-red-800 px-1.5">High</span></td><td class="p-3">In <code>runs/worker.py</code>, any exception in <code>close_due_runs</code> or <code>reconcile_reminders</code> (DB restart, deadlock) kills the process. Compose restarts it, but silently and with no backoff. The worker has no health signal.</td><td class="p-3">try/except around each tick, with logging and backoff. Add a heartbeat, for example a timestamp row or file, that compose can healthcheck.</td></tr>
+<tr><td class="p-3">Health check is liveness only</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3"><code>/api/health</code> does <code>SELECT 1</code>, but it doesn't check the migration head, and the worker's health isn't visible.</td><td class="p-3">Optionally compare <code>alembic_version</code> to the head in a readiness check.</td></tr>
+
+<tr class="bg-slate-50"><td colspan="4" class="p-2 lbl text-slate-500">Error handling</td></tr>
+<tr><td class="p-3">Validation messages discarded</td><td class="p-3"><span class="rounded bg-red-100 text-red-800 px-1.5">High</span></td><td class="p-3"><code>app.py</code> maps every <code>RequestValidationError</code> to "Check the supplied values." Validator messages such as "Enter a valid email.", "Supply the prices for this item kind." and "Invalid subscription key" never reach the client, so that text is dead. <code>edit_profile</code> repeats the check by hand to get a usable message.</td><td class="p-3">Return <code>[{field, message}]</code> built from <code>exc.errors(include_input=False)</code>, without inputs, so secrets stay out. See candidate&nbsp;2.</td></tr>
+<tr><td class="p-3">HTTP errors raised from domain code</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3"><code>protect_last_administrator</code>, <code>end_membership</code>, <code>add_line</code> and <code>require_*</code> raise <code>HTTPException</code>. Errors are prose only, so the frontend can't branch reliably.</td><td class="p-3">Typed domain exceptions plus one handler, with an error body like <code>{code, message}</code> or RFC 9457 problem details.</td></tr>
+<tr><td class="p-3">No unhandled-error handler</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">Unexpected exceptions become Starlette's plain-text 500 with nothing logged.</td><td class="p-3">An <code>Exception</code> handler that logs with the request ID and returns JSON 500.</td></tr>
+<tr><td class="p-3">IntegrityError as control flow</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">"Email in use" and "run already active" are detected by catching any <code>IntegrityError</code>, so a different constraint violation would get the same message.</td><td class="p-3">Check <code>exc.orig.diag.constraint_name</code> against named constraints. That requires naming them (see Data).</td></tr>
+
+<tr class="bg-slate-50"><td colspan="4" class="p-2 lbl text-slate-500">Typing</td></tr>
+<tr><td class="p-3">No type checker</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">98 of 108 functions are missing annotations (Ruff ANN: 241 hits). The frontend runs <code>check-types</code> in pre-commit, but the backend has no equivalent. <code>clock=None</code>, <code>db</code> and <code>request</code> are untyped throughout.</td><td class="p-3">Add <code>ty</code> (the FastAPI skill's pick), or pyright or mypy, as a pinned dev dependency, run it in pre-commit and CI, and tighten it module by module.</td></tr>
+<tr><td class="p-3">Stringly-typed domain values</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">Run status, roles, shop, kind, coffee choice, delivery category and event type are bare strings, repeated in models, CHECK constraints, migrations, routes and the worker.</td><td class="p-3"><code>StrEnum</code> per concept, used by both the Pydantic schemas and the SQLAlchemy <code>Enum(..., native_enum=False)</code> or CHECKs, so each set is defined once.</td></tr>
+<tr><td class="p-3">Untyped <code>app.state</code></td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">27 <code>request.app.state.now/settings/sessions</code> lookups. These are invisible to type checkers, and the routes take <code>Request</code> only to reach them.</td><td class="p-3">Typed dependency aliases (<code>ClockDep</code>, <code>SettingsDep</code>, <code>DbDep</code>). Tests then use <code>app.dependency_overrides</code>.</td></tr>
+<tr><td class="p-3">Mixed dependency style</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3"><code>accounts/routes.py</code> uses <code>x = Depends()</code> defaults and needs a B008 ignore, while other files use <code>Annotated</code>. Ruff FAST002 reports 16 hits.</td><td class="p-3">Use <code>Annotated</code> everywhere, enable Ruff <code>FAST</code>, and drop the B008 per-file ignore.</td></tr>
+
+<tr class="bg-slate-50"><td colspan="4" class="p-2 lbl text-slate-500">FastAPI features you're not using yet</td></tr>
+<tr><td class="p-3">Lifespan</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">The engine is created in <code>create_app</code> and never disposed.</td><td class="p-3"><code>FastAPI(lifespan=…)</code> opens and disposes the engine.</td></tr>
+<tr><td class="p-3">Return types / response models</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">Only one route declares a response schema.</td><td class="p-3">See candidate&nbsp;4.</td></tr>
+<tr><td class="p-3">Router-level config</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">No <code>tags</code>, and auth is repeated on each handler.</td><td class="p-3"><code>APIRouter(prefix, tags, dependencies=[…])</code> for shared membership checks.</td></tr>
+<tr><td class="p-3"><code>max_body_size</code></td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">Bodies are bounded only by field limits (for example a 10,000-ID reorder or 200 lines).</td><td class="p-3"><code>FastAPI(max_body_size=…)</code> as a cheap total cap, if Caddy doesn't already set one.</td></tr>
+<tr><td class="p-3"><code>Depends(max_concurrency=…)</code></td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">The threadpool allows ~40 concurrent sync handlers, but the SQLAlchemy pool defaults to 5 + 10 overflow. Excess requests block threads while waiting for a connection.</td><td class="p-3">Put <code>max_concurrency</code> on the session dependency, matched to the pool size.</td></tr>
+<tr><td class="p-3"><code>fastapi run</code> CLI</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3"><code>[tool.fastapi] entrypoint</code> points at <code>main:app</code>, but Docker runs <code>uvicorn create_app --factory</code>. That's two boot paths.</td><td class="p-3">Pick one. See candidate&nbsp;6.</td></tr>
+
+<tr class="bg-slate-50"><td colspan="4" class="p-2 lbl text-slate-500">Data access &amp; migrations</td></tr>
+<tr><td class="p-3">Unnamed constraints</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">CHECK and unique constraints have no names, and <code>Base</code> has no <code>MetaData(naming_convention=…)</code>. Postgres picks the names, which makes Alembic drops brittle and prevents mapping errors by constraint.</td><td class="p-3">Add a naming convention on <code>Base.metadata</code>, plus a migration that renames the existing constraints.</td></tr>
+<tr><td class="p-3">No model/migration drift check</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">Models and 12 hand-written migrations can drift silently. <code>runs.runner_id</code>, for example, changed nullability in 0012.</td><td class="p-3">Run <code>alembic check</code>, or a <code>compare_metadata</code> test, in CI against a migrated DB.</td></tr>
+<tr><td class="p-3">N+1 queries</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3"><code>GET /colleagues</code> runs one Grant query per colleague through <code>account_profile</code>. <code>enqueue_*</code> and <code>reconcile_reminders</code> run 3–4 <code>db.get</code> calls per subscription. <code>serialize_run</code> fetches the runner per run.</td><td class="p-3">Joined queries. Define <code>relationship()</code>s and use <code>selectinload</code> where they help.</td></tr>
+<tr><td class="p-3">No ORM relationships</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">All navigation is manual <code>db.get</code>. <code>withdraw_request</code> deletes lines by hand instead of relying on a cascade.</td><td class="p-3">Add relationships where navigation repeats, and use <code>cascade="all, delete-orphan"</code> or <code>ON DELETE CASCADE</code> for request lines.</td></tr>
+<tr><td class="p-3">Writes on reads</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">8 call sites run <code>close_due_runs</code> inside request handlers, GETs included, under the office lock. That's correct for exact deadlines, but it makes reads write.</td><td class="p-3">Keep it, but behind one dependency in its own transaction (candidates 1 and 2). Or derive "closed" from <code>closes_at &lt;= now</code> on read and let the worker persist it.</td></tr>
+<tr><td class="p-3">Migrations without downgrade tests</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">Downgrades exist but are never exercised.</td><td class="p-3">Either test upgrade→downgrade→upgrade, or drop downgrades and document forward-only.</td></tr>
+
+<tr class="bg-slate-50"><td colspan="4" class="p-2 lbl text-slate-500">Organization &amp; code quality</td></tr>
+<tr><td class="p-3">Fat route modules</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">Business rules, SQL, serialization and transaction control all live in route handlers. For example, <code>delete_account</code> runs raw <code>UPDATE</code>s on runs and request lines, and <code>generated_title</code>'s flavor text lives in <code>runs/routes.py</code>.</td><td class="p-3">Per feature: <code>routes.py</code> (HTTP adapter), <code>schemas.py</code>, a domain module, <code>models.py</code>. See candidates 1 to 3.</td></tr>
+<tr><td class="p-3">Import cycles hidden by lazy imports</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">There are function-level imports in <code>runs/lifecycle.py</code> (notifications), <code>notifications/delivery.py</code> (RequestLine), <code>accounts/routes.py</code> (credentials) and <code>app.py</code> (<code># noqa</code> model imports). The feature packages depend on each other in a cycle.</td><td class="p-3">Fix the dependency direction (accounts ← menus ← requests ← runs ← notifications). Register models in one <code>office/models.py</code>.</td></tr>
+<tr><td class="p-3">Misplaced modules</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3"><code>membership_router</code> and account deletion live in <code>accounts/colleagues.py</code>. <code>database()</code> lives in <code>accounts/routes.py</code>. <code>GET /office/home</code> is a stub returning constants that the frontend still calls.</td><td class="p-3">Move <code>database</code> to <code>office/database.py</code> or <code>dependencies.py</code>. Delete or implement <code>/office/home</code>.</td></tr>
+<tr><td class="p-3">Hard-coded configuration</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3"><code>ZoneInfo("Europe/Belgrade")</code>, 24h temporary password, 30-day session, 2-minute reminder lead, 5 attempts and push expiry are literals scattered across files. The <code>public_origin</code> default <code>"https://testserver"</code> is a test value shipped as the production default.</td><td class="p-3">Move them to <code>Settings</code>, or to named constants in one module. Make <code>public_origin</code> required.</td></tr>
+<tr><td class="p-3">REST verb consistency</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">Updates mix POST (<code>/permissions</code>, menu item edit, <code>/account/profile</code>) and PUT (deadline, request edit). Action routes (<code>/close</code>, <code>/collect</code>) are fine as POST.</td><td class="p-3">PATCH or PUT for resource updates. Low priority: it's a breaking change for the frontend.</td></tr>
+
+<tr class="bg-slate-50"><td colspan="4" class="p-2 lbl text-slate-500">Dependencies, tooling &amp; packaging</td></tr>
+<tr><td class="p-3">Ruff rule set narrow</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">Only E, F, I, UP, B, S, SIM and C90 are enabled. There's no <code>ruff format</code> check in the pre-commit hook for Python.</td><td class="p-3">Add <code>FAST</code>, <code>RUF</code>, <code>DTZ</code> (naive datetimes), <code>BLE</code>, <code>TRY</code>, <code>PT</code> and <code>ANN</code> (once typing starts). Add <code>ruff format --check</code>, and set <code>src = ["backend"]</code>.</td></tr>
+<tr><td class="p-3">Repo tooling tests mixed into backend tests</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">More than half of <code>backend/tests</code> by line count (sonar-check, deploy, local TLS, configure-github/mcp, certificates, backup) tests <code>scripts/</code>, not the application.</td><td class="p-3">Move them to <code>scripts/tests/</code> (or <code>tests/tooling/</code>) so the backend suite stays about the app.</td></tr>
+<tr><td class="p-3">Runtime container</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">The CMD is <code>uv run --frozen --no-dev uvicorn …</code>, which keeps uv in the runtime image and does a sync check on every start. There's a single uvicorn worker with no <code>--proxy-headers</code> or <code>--forwarded-allow-ips</code> behind Caddy.</td><td class="p-3">Put <code>/app/.venv/bin</code> on <code>PATH</code> and exec uvicorn directly. Add proxy-header settings if client IPs are ever needed (for example for rate limiting).</td></tr>
+<tr><td class="p-3">Missing pieces</td><td class="p-3"><span class="rounded bg-amber-100 text-amber-800 px-1.5">Medium</span></td><td class="p-3">There's no login throttling or lockout. Argon2 slows each guess, but nothing caps attempts per account or IP.</td><td class="p-3">Per-account failed-attempt counter with backoff, stored in Postgres. No new infrastructure needed.</td></tr>
+<tr><td class="p-3">Not needed</td><td class="p-3"><span class="rounded bg-slate-200 text-slate-700 px-1.5">Low</span></td><td class="p-3">The FastAPI skill prefers SQLModel. Migrating a working SQLAlchemy 2.x model layer isn't worth it here. <code>uvicorn[standard]</code> (uvloop, httptools) gains little for sync handlers at office scale.</td><td class="p-3">Keep the current stack.</td></tr>
+</tbody></table>
+</div>
+</section>
+
+<section id="top-recommendation" class="rounded-2xl deep p-10 space-y-4">
+  <p class="lbl text-emerald-300">Top recommendation</p>
+  <h2 class="font-serif text-3xl"><a href="#c1" class="underline decoration-emerald-400">1. Deepen the Run lifecycle module</a>, with <a href="#c2" class="underline decoration-emerald-400">2. one seam for transactions and errors</a> as its first step</h2>
+  <p class="opacity-90 max-w-3xl"><code>runs/routes.py</code> changed in 11 of the last 20 backend commits, more than any other file, and most of the rest (closing reminders, joined updates, membership departure, account deletion) also changed Run state. This is where the code changes most. Run transitions are currently hand-written in 4 files, with 7 revision bumps and 8 lazy-close call sites, and each new feature has to find and update every one of them. Moving the transactions and errors onto one seam first removes the commit-before-raise pattern that would otherwise need to be copied into the new module. After that, the Run lifecycle module can absorb the transitions behind one interface that tests exercise directly.</p>
+  <p class="opacity-70 text-sm">Cheap wins to do separately, at any time: fix the 422 handler, add logging and a worker guard, enable Ruff FAST/RUF/DTZ, add a type checker, add a constraint naming convention and <code>alembic check</code>.</p>
+</section>
+
+</main>
+</body>
+</html>
