@@ -55,34 +55,43 @@ def test_claude_and_codex_define_the_same_mcp_servers():
     assert claude_servers().keys() == codex_servers().keys()
 
 
-@pytest.mark.parametrize("name", codex_server_names("command"))
-def test_claude_stdio_server_matches_codex(name):
-    codex, claude = codex_servers()[name], claude_servers()[name]
+# The server tests below read the configuration when they run, so collection needs no files.
+def test_claude_stdio_servers_match_codex(subtests):
+    codex_config, claude_config = codex_servers(), claude_servers()
 
-    assert codex.keys() <= CODEX_STDIO_KEYS
-    assert claude.keys() <= {"command", "args", "env"}
-    assert claude["command"] == codex["command"]
-    # Claude Code warns about whitespace around an argument, as in Codex's multiline script.
-    assert claude["args"] == [argument.strip() for argument in codex["args"]]
-    # Claude Code expands ${VAR} in args and Codex does not, so shell scripts use $VAR only.
-    assert not any("${" in argument for argument in claude["args"])
-    expected_env = {variable: env_reference(variable) for variable in codex.get("env_vars", [])}
-    assert claude.get("env", {}) == expected_env
+    for name in codex_server_names("command"):
+        with subtests.test(server=name):
+            codex, claude = codex_config[name], claude_config[name]
+
+            assert codex.keys() <= CODEX_STDIO_KEYS
+            assert claude.keys() <= {"command", "args", "env"}
+            assert claude["command"] == codex["command"]
+            # Claude Code warns about whitespace around an argument, as in Codex's multiline script.
+            assert claude["args"] == [argument.strip() for argument in codex["args"]]
+            # Claude Code expands ${VAR} in args and Codex does not, so shell scripts use $VAR only.
+            assert not any("${" in argument for argument in claude["args"])
+            expected_env = {
+                variable: env_reference(variable) for variable in codex.get("env_vars", [])
+            }
+            assert claude.get("env", {}) == expected_env
 
 
-@pytest.mark.parametrize("name", codex_server_names("url"))
-def test_claude_http_server_matches_codex(name):
-    codex, claude = codex_servers()[name], claude_servers()[name]
+def test_claude_http_servers_match_codex(subtests):
+    codex_config, claude_config = codex_servers(), claude_servers()
 
-    assert codex.keys() <= CODEX_HTTP_KEYS
-    assert claude == {
-        "type": "http",
-        "url": codex["url"],
-        "headers": {
-            "Authorization": f"Bearer {env_reference(codex['bearer_token_env_var'])}",
-            **codex.get("http_headers", {}),
-        },
-    }
+    for name in codex_server_names("url"):
+        with subtests.test(server=name):
+            codex, claude = codex_config[name], claude_config[name]
+
+            assert codex.keys() <= CODEX_HTTP_KEYS
+            assert claude == {
+                "type": "http",
+                "url": codex["url"],
+                "headers": {
+                    "Authorization": f"Bearer {env_reference(codex['bearer_token_env_var'])}",
+                    **codex.get("http_headers", {}),
+                },
+            }
 
 
 def test_claude_allows_the_mcp_tools_codex_approves():
