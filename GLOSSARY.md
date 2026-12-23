@@ -31,6 +31,9 @@ The maintained selection of items offered by one of the office's shops.
 **Menu maintainer**:
 An office colleague designated to maintain the shop menus.
 
+**Office favourites**:
+An ordered selection of up to six items from both **shop menus**, chosen by an **office administrator** or **menu maintainer** for colleagues to see first when making a **request**.
+
 **Request line**:
 An item selection within a colleague's request, with a quantity, a coffee choice where applicable, and an optional note.
 
