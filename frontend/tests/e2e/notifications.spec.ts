@@ -8,7 +8,7 @@ test('account categories, subscription ownership, audience and session revocatio
 }) => {
   test.skip(
     !recording,
-    'Requires isolated office.notifications.recording worker and PUSH_RECORDING_FILE',
+    'Requires isolated office-recording-worker and PUSH_RECORDING_FILE',
   );
   async function login(
     target: Page,

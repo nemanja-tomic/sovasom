@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from conftest import PUBLIC_ORIGIN
 from dotenv import dotenv_values
 
 
@@ -37,11 +38,11 @@ def test_failed_initializer_explains_input_error_without_a_python_traceback(tmp_
 def test_initializer_explains_database_connection_failure_without_credentials():
     repository = Path(__file__).resolve().parents[2]
     result = subprocess.run(
-        [sys.executable, "-m", "office.setup", "--stdin"],
+        [Path(sys.executable).with_name("office-setup"), "--stdin"],
         env={
             **os.environ,
-            "PYTHONPATH": str(repository / "backend"),
             "DATABASE_URL": "postgresql+psycopg://office:synthetic-secret@127.0.0.1:1/unused",
+            "PUBLIC_ORIGIN": PUBLIC_ORIGIN,
         },
         input="{}",
         cwd=repository,

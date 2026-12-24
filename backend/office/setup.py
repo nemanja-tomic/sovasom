@@ -16,7 +16,8 @@ from sqlalchemy.exc import OperationalError
 
 from office.accounts.models import Account, Grant, Installation, Membership
 from office.config import Settings
-from office.database import session_factory
+from office.logs import configure_logging
+from office.runtime import open_sessions
 
 
 class Bootstrap(BaseModel):
@@ -26,7 +27,7 @@ class Bootstrap(BaseModel):
 
 
 def initialize(settings: Settings, values: dict) -> bool:
-    with session_factory(settings.database_url).begin() as db:
+    with open_sessions(settings) as sessions, sessions.begin() as db:
         # All initializers serialize, including when the singleton does not exist yet.
         db.execute(text("SELECT pg_advisory_xact_lock(73546001)"))
         if db.get(Installation, 1):
@@ -55,6 +56,7 @@ def initialize(settings: Settings, values: dict) -> bool:
 
 
 def main():
+    configure_logging()
     parser = argparse.ArgumentParser()
     parser.add_argument("--env-file", type=Path)
     parser.add_argument("--stdin", action="store_true")
@@ -82,14 +84,20 @@ def main():
                     unset_key(path, key)
         print("Office initialized." if created else "Office already initialized; no changes.")
     except ValidationError as error:
-        # Only report fixed field guidance: validation details may contain secrets.
-        fields = {item["loc"][0] for item in error.errors(include_input=False) if item["loc"]}
-        guidance = {
-            "email": "INITIAL_EMAIL must be a valid email address.",
-            "display_name": "INITIAL_DISPLAY_NAME must contain 1 to 100 characters.",
-            "password": "INITIAL_PASSWORD must contain 12 to 1024 characters.",
-        }
-        messages = [message for field, message in guidance.items() if field in fields]
+        # Report only fixed sentences, as Settings validators raise: details may hold secrets.
+        errors = error.errors(include_input=False)
+        if error.title == Settings.__name__:
+            messages = [
+                f"{item['ctx']['error']}." for item in errors if item["type"] == "value_error"
+            ]
+        else:
+            fields = {item["loc"][0] for item in errors if item["loc"]}
+            guidance = {
+                "email": "INITIAL_EMAIL must be a valid email address.",
+                "display_name": "INITIAL_DISPLAY_NAME must contain 1 to 100 characters.",
+                "password": "INITIAL_PASSWORD must contain 12 to 1024 characters.",
+            }
+            messages = [message for field, message in guidance.items() if field in fields]
         print(
             "Setup failed: " + (" ".join(messages) or "Check runtime configuration."),
             file=sys.stderr,
@@ -103,13 +111,9 @@ def main():
             file=sys.stderr,
         )
         raise SystemExit(1) from None
-    except Exception:
+    except Exception:  # noqa: BLE001 - fixed message; errors can contain credentials
         # Validation/driver exceptions can contain credentials. Never print their values.
         print(
             "Setup failed. Check runtime configuration and database connectivity.", file=sys.stderr
         )
         raise SystemExit(1) from None
-
-
-if __name__ == "__main__":
-    main()

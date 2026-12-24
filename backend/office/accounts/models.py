@@ -31,7 +31,9 @@ class Membership(Base):
 
 class Grant(Base):
     __tablename__ = "grants"
-    __table_args__ = (CheckConstraint("role IN ('administrator', 'menu_maintainer')"),)
+    __table_args__ = (
+        CheckConstraint("role IN ('administrator', 'menu_maintainer')", name="grants_role_known"),
+    )
 
     account_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("memberships.account_id", ondelete="CASCADE"), primary_key=True
@@ -41,7 +43,7 @@ class Grant(Base):
 
 class Installation(Base):
     __tablename__ = "installation"
-    __table_args__ = (CheckConstraint("id = 1"),)
+    __table_args__ = (CheckConstraint("id = 1", name="installation_single_row"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 

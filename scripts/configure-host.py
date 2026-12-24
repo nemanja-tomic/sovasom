@@ -44,7 +44,7 @@ try:
         f"cd {shlex.quote(directory)} && {command}", input=os.environ["SETUP_JSON"].encode()
     )
     print("Host provisioning completed.", flush=True)
-except Exception as error:
+except Exception as error:  # noqa: BLE001 - fixed message; errors can contain private inputs
     detail = f" {error}" if isinstance(error, BackupError) else ""
     print(
         f"Host configuration failed during {stage}; inspect private setup inputs and SSH access."

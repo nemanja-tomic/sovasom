@@ -3,7 +3,7 @@
 import secrets
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated
 
 from email_validator import EmailNotValidError, validate_email
@@ -13,6 +13,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from office import constants
 from office.accounts.credentials import lock_account, revoke_sessions, temporary_credentials
 from office.accounts.models import Account, Grant, Membership
 from office.accounts.profiles import account_profile
@@ -39,7 +40,7 @@ class Permissions(BaseModel):
     is_menu_maintainer: bool | None = None
 
 
-class NewColleague(Permissions):
+class NewColleague(BaseModel):
     is_administrator: bool = False
     is_menu_maintainer: bool = False
     email: str = Field(max_length=320)
@@ -97,7 +98,7 @@ def create_colleague(
     db: Annotated[Session, Depends(database)],
 ):
     temporary = secrets.token_urlsafe(24)
-    expires = request.app.state.now() + timedelta(hours=24)
+    expires = request.app.state.now() + constants.TEMPORARY_PASSWORD_LIFETIME
     account = Account(
         email=values.email,
         display_name=values.display_name,

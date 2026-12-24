@@ -11,9 +11,51 @@ import uuid
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
+
 from office.app import create_app
 from office.config import Settings
-from sqlalchemy import create_engine, text
+
+ORIGIN = "https://testserver"
+DRILL_ACCOUNT = {
+    "email": "recovery@example.com",
+    "display_name": "Recovery colleague",
+    "password": "synthetic recovery password",
+}
+
+
+def wait_for_database(url, attempts=30, sleep=time.sleep):
+    """Return once PostgreSQL at url accepts connections; raise after the last failed attempt."""
+    engine = create_engine(url, connect_args={"connect_timeout": 2})
+    try:
+        for attempt in range(attempts):
+            try:
+                with engine.connect() as connection:
+                    connection.execute(text("SELECT 1"))
+                return
+            except OperationalError:
+                if attempt == attempts - 1:
+                    raise RuntimeError("Disposable PostgreSQL port is unreachable") from None
+                sleep(1)
+    finally:
+        engine.dispose()
+
+
+def check_recovered_sign_in(client, account):
+    """Sign in to a restored office and confirm the account kept its name and both roles."""
+    token = client.get("/api/auth/csrf").json()["csrf_token"]
+    login = client.post(
+        "/api/auth/login",
+        json={"email": account["email"], "password": account["password"]},
+        headers={"Origin": ORIGIN, "X-CSRF-Token": token},
+    )
+    assert login.status_code == 200
+    profile = login.json()["account"]
+    assert profile["display_name"] == account["display_name"]
+    assert profile["is_administrator"]
+    assert profile["is_menu_maintainer"]
+    assert client.get("/api/office/home").status_code == 200
 
 
 def main():
@@ -27,7 +69,7 @@ def main():
         config = root / ".env"
         config.write_text(
             "DATABASE_PASSWORD=synthetic-recovery-only\n"
-            "SITE_ADDRESS=localhost\nPUBLIC_ORIGIN=https://testserver\n"
+            f"SITE_ADDRESS=localhost\nPUBLIC_ORIGIN={ORIGIN}\n"
         )
         config.chmod(0o600)
         override = root / "ports.json"
@@ -44,7 +86,7 @@ def main():
             "COMPOSE_PROJECT_NAME": name,
             "COMPOSE_FILE": str(Path("compose.yaml").resolve()) + os.pathsep + str(override),
             "DATABASE_URL": f"postgresql+psycopg://office:synthetic-recovery-only@127.0.0.1:{port}/office",
-            "PYTHONPATH": str(Path("backend").resolve()),
+            "PUBLIC_ORIGIN": ORIGIN,
         }
 
         def run(*args, **kwargs):
@@ -61,29 +103,11 @@ def main():
                 text=True,
             )
             assert probe.stdout.strip() == "empty"
-            engine = create_engine(env["DATABASE_URL"], connect_args={"connect_timeout": 2})
-            for attempt in range(30):
-                try:
-                    with engine.connect() as connection:
-                        connection.execute(text("SELECT 1"))
-                    break
-                except Exception:
-                    if attempt == 29:
-                        raise RuntimeError("Disposable PostgreSQL port is unreachable") from None
-                    time.sleep(1)
-            engine.dispose()
+            wait_for_database(env["DATABASE_URL"])
             run(
-                sys.executable,
-                "-m",
-                "office.setup",
+                Path(sys.executable).with_name("office-setup"),
                 "--stdin",
-                input=json.dumps(
-                    {
-                        "email": "recovery@example.com",
-                        "display_name": "Recovery colleague",
-                        "password": "synthetic recovery password",
-                    }
-                ).encode(),
+                input=json.dumps(DRILL_ACCOUNT).encode(),
                 stdout=subprocess.DEVNULL,
             )
             existing = run(
@@ -134,27 +158,16 @@ def main():
             assert refused.returncode != 0
             restored_url = env["DATABASE_URL"].removesuffix("/office") + "/office_restore_drill"
             with TestClient(
-                create_app(Settings(_env_file=None, database_url=restored_url)),
-                base_url="https://testserver",
+                create_app(
+                    Settings(_env_file=None, database_url=restored_url, public_origin=ORIGIN)
+                ),
+                base_url=ORIGIN,
             ) as client:
-                token = client.get("/api/auth/csrf").json()["csrf_token"]
-                login = client.post(
-                    "/api/auth/login",
-                    json={
-                        "email": "recovery@example.com",
-                        "password": "synthetic recovery password",
-                    },
-                    headers={"Origin": "https://testserver", "X-CSRF-Token": token},
-                )
-                assert login.status_code == 200
-                account = login.json()["account"]
-                assert account["display_name"] == "Recovery colleague"
-                assert account["is_administrator"] and account["is_menu_maintainer"]
-                assert client.get("/api/office/home").status_code == 200
+                check_recovered_sign_in(client, DRILL_ACCOUNT)
             # Truncated ciphertext cannot create a successful new recovery database.
             archive.write_bytes(archive.read_bytes()[:-20])
             corrupt = subprocess.run(
-                restore[:-1] + ["office_restore_corrupt"], env=env, capture_output=True
+                [*restore[:-1], "office_restore_corrupt"], env=env, capture_output=True
             )
             assert corrupt.returncode != 0
             print(

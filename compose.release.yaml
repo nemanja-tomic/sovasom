@@ -39,7 +39,7 @@ services:
     image: ${BACKEND_IMAGE:?Digest required}
     platform: linux/amd64
     restart: unless-stopped
-    command: ["uv", "run", "--frozen", "--no-dev", "python", "-m", "office.runs.worker"]
+    command: ["office-worker"]
     environment:
       DATABASE_PASSWORD_FILE: /run/secrets/database_password
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
@@ -50,6 +50,13 @@ services:
     networks: [data, edge]
     depends_on:
       db: {condition: service_healthy}
+    healthcheck:
+      # Fails when the heartbeat is over 30 s old: docs/reference/backend/worker.md.
+      test: [CMD, /app/.venv/bin/python, -c, "import sys; from office.heartbeat import fresh; sys.exit(not fresh())"]
+      interval: 5s
+      timeout: 3s
+      retries: 2
+      start_period: 30s
   web:
     image: ${WEB_IMAGE:?Digest required}
     platform: linux/amd64

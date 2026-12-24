@@ -127,7 +127,7 @@ you accept the warning in each browser.
 | ------------------------------- | ----------------------------------------------------- |
 | `backend/office/`               | FastAPI modules, domain rules, SQLAlchemy persistence |
 | `backend/migrations/`           | Schema-only Alembic migrations                        |
-| `backend/office/runs/worker.py` | Durable run lifecycle and notification work           |
+| `backend/office/worker_loop.py` | Worker loop: closes due runs and delivers pushes      |
 | `frontend/src/`                 | React screens and workflows                           |
 | `frontend/src/design-system/`   | Shared tokens and accessible primitives               |
 | `frontend/tests/e2e/`           | Full-stack browser workflows                          |
@@ -139,11 +139,22 @@ same-origin `/api`; PostgreSQL has no published host port.
 ## Checks before finishing
 
 Run checks appropriate to your changes. Frontend work requires all frontend checks below plus
-affected Storybook interactions and visual checks; backend work needs Ruff and relevant
-units/integration tests. Full-stack and other long-running suites also run on the build server.
+affected Storybook interactions and visual checks; backend work needs the Ruff lint and format
+checks, the ty type check and relevant units/integration tests; see the
+[backend tooling reference](reference/backend/tooling.md). The
+[backend runtime reference](reference/backend/runtime.md) covers the installed package, command
+scripts, boot path, runtime builder and lifespan. The
+[backend logging reference](reference/backend/logging.md) covers the log format, request IDs and
+the privacy rule. The [backend worker reference](reference/backend/worker.md) covers the worker
+loop, its backoff and its healthcheck. The
+[backend database reference](reference/backend/database.md) covers model registration and the
+model/migration drift test. Full-stack and other long-running suites also run on the
+build server.
 
 ```sh
 uv run --frozen ruff check
+uv run --frozen ruff format --check
+uv run --frozen ty check
 cd frontend
 npm run format:check
 npm run lint

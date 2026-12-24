@@ -3,7 +3,6 @@
 import uuid
 from decimal import Decimal
 
-from office.database import Base
 from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
@@ -15,6 +14,8 @@ from sqlalchemy import (
     delete,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from office.database import Base
 
 
 class SubmittedRequest(Base):
@@ -31,10 +32,16 @@ class SubmittedRequest(Base):
 class RequestLine(Base):
     __tablename__ = "request_lines"
     __table_args__ = (
-        CheckConstraint("quantity > 0"),
-        CheckConstraint("unavailable_quantity >= 0 AND unavailable_quantity <= quantity"),
-        CheckConstraint("unit_price >= 0"),
-        CheckConstraint("coffee_choice IS NULL OR coffee_choice IN ('blend', 'specialty')"),
+        CheckConstraint("quantity > 0", name="request_lines_quantity_positive"),
+        CheckConstraint(
+            "unavailable_quantity >= 0 AND unavailable_quantity <= quantity",
+            name="request_lines_unavailable_quantity_in_range",
+        ),
+        CheckConstraint("unit_price >= 0", name="request_lines_unit_price_not_negative"),
+        CheckConstraint(
+            "coffee_choice IS NULL OR coffee_choice IN ('blend', 'specialty')",
+            name="request_lines_coffee_choice_known",
+        ),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("requests.id"))

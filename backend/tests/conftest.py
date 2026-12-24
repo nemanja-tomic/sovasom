@@ -1,20 +1,72 @@
+import io
 import json
+import logging
 import os
 import subprocess
 import sys
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
+PUBLIC_ORIGIN = "https://testserver"
 BOOTSTRAP = {
     "email": "colleague@example.com",
     "display_name": "Test colleague",
     "password": "synthetic password only",
 }
+
+
+@pytest.fixture(autouse=True)
+def isolated_logging():
+    """Undo logging setup done by entry points that tests run in-process."""
+    names = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
+    loggers = [logging.getLogger(name) for name in names]
+    saved = [(item, item.handlers[:], item.level, item.propagate) for item in loggers]
+    yield
+    for item, handlers, level, propagate in saved:
+        item.handlers[:] = handlers
+        item.setLevel(level)
+        item.propagate = propagate
+
+
+def json_lines(text: str) -> list[dict]:
+    return [json.loads(line) for line in text.splitlines()]
+
+
+class JsonLogs:
+    def __init__(self):
+        self.stream = io.StringIO()
+
+    def lines(self) -> list[dict]:
+        return json_lines(self.stream.getvalue())
+
+    def events(self, event: str) -> list[dict]:
+        return [line for line in self.lines() if line["event"] == event]
+
+    def text(self) -> str:
+        """Every logged value, decoded, so a substring check sees what a reader of the log sees."""
+        return json.dumps(self.lines(), ensure_ascii=False)
+
+
+@pytest.fixture
+def json_logs():
+    from office.logs import JsonFormatter
+
+    logs = JsonLogs()
+    handler = logging.StreamHandler(logs.stream)
+    handler.setFormatter(JsonFormatter())
+    # The test client's own request lines are not server output.
+    handler.addFilter(lambda record: not record.name.startswith("httpx"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    yield logs
+    root.removeHandler(handler)
 
 
 @pytest.fixture(scope="session")
@@ -51,8 +103,8 @@ def office_template(database_server):
     create, _ = database_server
     name, url = create()
     result = subprocess.run(
-        [sys.executable, "-m", "office.setup", "--stdin"],
-        env={**os.environ, "DATABASE_URL": url, "PYTHONPATH": "backend"},
+        [Path(sys.executable).with_name("office-setup"), "--stdin"],
+        env={**os.environ, "DATABASE_URL": url, "PUBLIC_ORIGIN": PUBLIC_ORIGIN},
         input=json.dumps(BOOTSTRAP),
         capture_output=True,
         text=True,
@@ -79,8 +131,9 @@ def office(database_url):
     from office.config import Settings
 
     now = [datetime(2026, 11, 23, 9, 0, tzinfo=UTC)]
-    app = create_app(Settings(_env_file=None, database_url=database_url), clock=lambda: now[0])
-    with TestClient(app, base_url="https://testserver") as client:
+    settings = Settings(_env_file=None, database_url=database_url, public_origin=PUBLIC_ORIGIN)
+    app = create_app(settings, clock=lambda: now[0])
+    with TestClient(app, base_url=PUBLIC_ORIGIN) as client:
         yield client, now, app.state.sessions
 
 
@@ -89,7 +142,7 @@ def sign_in(client, password="synthetic password only", email="colleague@example
     return client.post(
         "/api/auth/login",
         json={"email": email, "password": password},
-        headers={"Origin": "https://testserver", "X-CSRF-Token": token},
+        headers={"Origin": PUBLIC_ORIGIN, "X-CSRF-Token": token},
     )
 
 

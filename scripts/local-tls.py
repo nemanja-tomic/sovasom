@@ -13,6 +13,7 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from dotenv import set_key, unset_key
 
@@ -118,9 +119,29 @@ def create_ca(directory: Path, now: datetime) -> x509.Certificate:
     return cert
 
 
+def _load_key(path: Path) -> PrivateKeyTypes | None:
+    if not path.is_file():
+        return None
+    try:
+        return serialization.load_pem_private_key(path.read_bytes(), None)
+    except ValueError, TypeError:
+        # TypeError: the key is password-protected.
+        return None
+
+
+def _load_ca(directory: Path) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
+    cert = _load_cert(directory / "ca.pem")
+    key = _load_key(directory / "ca-key.pem")
+    if not cert or not isinstance(key, ec.EllipticCurvePrivateKey):
+        raise LocalTlsError(
+            "The local development CA is missing or unreadable. "
+            f"Run: uv run --frozen python scripts/local-tls.py install\nSee {DOCS}"
+        )
+    return cert, key
+
+
 def issue_site_certificate(directory: Path, now: datetime) -> x509.Certificate:
-    ca_cert = _load_cert(directory / "ca.pem")
-    ca_key = serialization.load_pem_private_key((directory / "ca-key.pem").read_bytes(), None)
+    ca_cert, ca_key = _load_ca(directory)
     key = ec.generate_private_key(ec.SECP256R1())
     cert = (
         x509.CertificateBuilder()

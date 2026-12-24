@@ -21,9 +21,14 @@ from office.database import Base
 class Run(Base):
     __tablename__ = "runs"
     __table_args__ = (
-        CheckConstraint("status IN ('accepting', 'shopping', 'collected', 'cancelled')"),
-        CheckConstraint("length(trim(title)) > 0"),
-        CheckConstraint("duration_minutes BETWEEN 1 AND 180"),
+        CheckConstraint(
+            "status IN ('accepting', 'shopping', 'collected', 'cancelled')",
+            name="runs_status_known",
+        ),
+        CheckConstraint("length(trim(title)) > 0", name="runs_title_not_blank"),
+        CheckConstraint(
+            "duration_minutes BETWEEN 1 AND 180", name="runs_duration_minutes_in_range"
+        ),
         Index(
             "uq_runs_single_active",
             text("(1)"),

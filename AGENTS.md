@@ -41,7 +41,7 @@ Use a single shared domain context across the monorepo. Before exploring or chan
 
 ## Commit checks
 
-- Keep the pre-commit hook enforcing the frontend formatting, linting, and type checks and the backend Ruff check specified in the scoped guidance. Any failure must block the commit.
+- Keep the pre-commit hook enforcing the frontend formatting, linting, and type checks and the backend Ruff lint and format checks, and the ty type check, specified in the scoped guidance. Any failure must block the commit.
 - Prettier and ESLint may target staged frontend files; `check-types` must check the frontend project.
 
 ## Branching strategy

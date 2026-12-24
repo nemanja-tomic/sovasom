@@ -25,7 +25,7 @@ manually; it does not gate deployment. Run candidate E2E before release sign-off
 For focused backend work, set `TEST_DATABASE_URL` to a disposable PostgreSQL server on which the
 test user can create databases, then run `uv run --frozen pytest backend/tests/test_auth.py`. Each
 test creates and drops a uniquely named database; it never resets the configured database. Tests
-that use the `office` fixture clone a template database that runs `office.setup` once per test
+that use the `office` fixture clone a template database that runs `office-setup` once per test
 process; tests that use only `database_url` get an empty database. Run all backend tests in
 parallel with `uv run --frozen pytest --numprocesses=auto`, which is how
 `scripts/sonar-check.py` runs them.
@@ -50,7 +50,8 @@ changed image before committing. Snapshot updates are blocked outside Linux, and
 cannot create missing baselines; use the container command above to keep the shared snapshots
 consistent with CI. Component interactions also run from `frontend/` with `npm run test:storybook`.
 Every production component has stories, including pending, rejected, offline and access-loss states.
-Pre-commit blocks on frontend Prettier/ESLint/project type checking and backend Ruff.
+Pre-commit blocks on frontend Prettier/ESLint/project type checking, backend Ruff lint and format
+checks, and the ty type check.
 
 ## Interactive and focused verification
 

@@ -1,11 +1,11 @@
 """Credential replacement always revokes every device session in the same transaction."""
 
 import secrets
-from datetime import timedelta
 
 from argon2 import PasswordHasher
 from sqlalchemy import select, update
 
+from office import constants
 from office.accounts.models import Account, LoginSession
 
 passwords = PasswordHasher()
@@ -29,6 +29,6 @@ def revoke_sessions(db, account_id, now):
 def temporary_credentials(db, account, now):
     temporary = secrets.token_urlsafe(24)
     account.password_hash = passwords.hash(temporary)
-    account.temporary_password_expires_at = now + timedelta(hours=24)
+    account.temporary_password_expires_at = now + constants.TEMPORARY_PASSWORD_LIFETIME
     revoke_sessions(db, account.id, now)
     return temporary

@@ -114,7 +114,7 @@ def main():  # noqa: C901
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception:  # noqa: BLE001 - fixed message; errors can contain private inputs
         print(
             "Host setup failed; verify compatibility, Desktop context and private inputs.",
             file=sys.stderr,

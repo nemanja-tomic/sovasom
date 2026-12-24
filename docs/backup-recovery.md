@@ -52,7 +52,7 @@ not the Mac mini release procedure. Serialize controller work with `office-host-
 same Actions concurrency group as backups. Quiesce application/worker writes before migration and
 retain prior images. Setup rejects an existing/unknown database without the internal
 `--backup-gated` flag. This flag is a controller protocol, not proof that an operator performed a
-backup: never use it as a manual bypass. The low-level `office.setup` module is not a deployment
+backup: never use it as a manual bypass. The low-level `office-setup` command is not a deployment
 entry point. An image rollback does not roll back schema changes.
 
 ## Isolated restore
@@ -125,7 +125,7 @@ Before relying on recovery, use a disposable namespace and keep private evidence
   the application and record actual time. Repeat using independently accessible
   credentials/configuration as if the mini were lost.
 
-`PYTHONPATH=backend uv run --frozen python scripts/verify-backup.py` runs a synthetic PostgreSQL
+`uv run --frozen python scripts/verify-backup.py` runs a synthetic PostgreSQL
 19/age drill, then removes only its own Compose volumes. It checks restored sign-in/access/grants,
 existing-target refusal and corrupt ciphertext. It needs Docker, age and age-keygen. The separate
 recovery CI workflow runs it with pinned tools on relevant pushes to `main`, weekly on Monday at

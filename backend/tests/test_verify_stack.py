@@ -185,8 +185,20 @@ def test_unbounded_diagnostics_and_unowned_state_are_rejected_before_docker(harn
     assert not log.exists()
 
 
+@pytest.mark.parametrize("origin_line", ["", "PUBLIC_ORIGIN='https://example.com'\n"])
+def test_state_without_a_localhost_origin_is_rejected_before_docker(harness, origin_line):
+    run, root, log = harness
+    (root / ".env").write_text(f"DATABASE_PASSWORD='synthetic-only'\n{origin_line}")
+
+    result = run("stop", "--state", str(root))
+
+    assert result.returncode == 1
+    assert "Verification stacks must use a localhost HTTPS origin." in result.stderr
+    assert not log.exists()
+
+
 @pytest.mark.parametrize(
-    "arguments, retained",
+    ("arguments", "retained"),
     [
         (["verify"], False),
         (["verify", "--keep-running"], True),

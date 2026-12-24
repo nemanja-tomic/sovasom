@@ -14,10 +14,13 @@ FAVOURITE_SLOTS = 6
 class MenuItem(Base):
     __tablename__ = "menu_items"
     __table_args__ = (
-        CheckConstraint("shop IN ('coffee', 'bakery')"),
-        CheckConstraint("kind IN ('coffee', 'other') AND (kind != 'coffee' OR shop = 'coffee')"),
-        CheckConstraint("length(trim(name)) > 0"),
-        CheckConstraint("position >= 0"),
+        CheckConstraint("shop IN ('coffee', 'bakery')", name="menu_items_shop_known"),
+        CheckConstraint(
+            "kind IN ('coffee', 'other') AND (kind != 'coffee' OR shop = 'coffee')",
+            name="menu_items_kind_matches_shop",
+        ),
+        CheckConstraint("length(trim(name)) > 0", name="menu_items_name_not_blank"),
+        CheckConstraint("position >= 0", name="menu_items_position_not_negative"),
         CheckConstraint(
             f"favourite_position BETWEEN 0 AND {FAVOURITE_SLOTS - 1}", name="favourite_slot"
         ),
@@ -32,7 +35,8 @@ class MenuItem(Base):
             "AND specialty_price >= 0 AND blend_price IS NOT NULL "
             "AND specialty_price IS NOT NULL) OR "
             "(kind = 'other' AND price >= 0 AND price IS NOT NULL "
-            "AND blend_price IS NULL AND specialty_price IS NULL)"
+            "AND blend_price IS NULL AND specialty_price IS NULL)",
+            name="menu_items_prices_match_kind",
         ),
     )
 

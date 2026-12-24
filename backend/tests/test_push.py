@@ -92,7 +92,7 @@ def subscribed_office(office):
 def test_new_run_delivery_privacy_and_runner_exclusion(office):
     from office.notifications.delivery import deliver_pending
 
-    runner, recipient, now, sessions = subscribed_office(office)
+    runner, _recipient, now, sessions = subscribed_office(office)
     # An endpoint cannot be reassigned to another session/account.
     assert post(runner, "/api/notifications/device", device(), method="put").status_code == 409
     runner_device = device()
@@ -156,7 +156,7 @@ def test_retries_stop_after_useful_ttl_and_recover_abandoned_claim(office):
 
     from office.notifications.delivery import deliver_pending
 
-    runner, recipient, now, sessions = subscribed_office(office)
+    runner, _recipient, now, sessions = subscribed_office(office)
     post(runner, "/api/office/runs", {"duration_minutes": 15})
     attempts = []
 
@@ -208,10 +208,9 @@ def test_session_logout_suppresses_existing_work(office):
 
 
 def test_outbox_failure_rolls_back_announcement(office):
-    import pytest
-    from office.runs.models import Run
     from sqlalchemy import func, select, text
-    from sqlalchemy.exc import DBAPIError
+
+    from office.runs.models import Run
 
     runner, _, _, sessions = subscribed_office(office)
     with sessions.begin() as db:
@@ -223,8 +222,7 @@ def test_outbox_failure_rolls_back_announcement(office):
             text("""CREATE TRIGGER reject_push BEFORE INSERT ON push_deliveries
             FOR EACH ROW EXECUTE FUNCTION reject_push()""")
         )
-    with pytest.raises(DBAPIError):
-        post(runner, "/api/office/runs", {"duration_minutes": 15})
+    assert post(runner, "/api/office/runs", {"duration_minutes": 15}).status_code == 500
     with sessions() as db:
         assert db.scalar(select(func.count()).select_from(Run)) == 0
 
@@ -258,3 +256,48 @@ def test_membership_restoration_does_not_reactivate_queued_device_delivery(offic
     attempts = []
     deliver_pending(sessions, now[0], lambda *args: attempts.append(args) or 201)
     assert attempts == []
+
+
+def unreachable(subscription, payload, ttl):
+    """Fail as requests does when the push service is down: its message holds the URL."""
+    from requests.exceptions import ConnectionError as TransportError
+
+    raise TransportError(f"Max retries exceeded with url: {subscription.endpoint} {payload}")
+
+
+def test_transport_error_is_logged_by_type_without_endpoint_or_payload(office, json_logs):
+    from sqlalchemy import select
+
+    from office.notifications.delivery import deliver_pending
+    from office.notifications.models import Delivery
+
+    runner, _recipient, now, sessions = subscribed_office(office)
+    run = post(runner, "/api/office/runs", {"duration_minutes": 15}).json()
+
+    deliver_pending(sessions, now[0], unreachable)
+
+    with sessions() as db:
+        delivery_id = str(db.scalar(select(Delivery.id)))
+    (failure,) = json_logs.events("push failed")
+    assert failure["level"] == "WARNING"
+    assert failure["delivery_id"] == delivery_id
+    assert failure["category"] == "new_runs"
+    assert failure["error"] == "ConnectionError"
+    assert "status" not in failure
+    assert "exception" not in failure
+    assert "synthetic-device" not in json_logs.text()
+    assert run["title"] not in json_logs.text()
+
+
+def test_failed_push_status_is_logged(office, json_logs):
+    from office.notifications.delivery import deliver_pending
+
+    runner, _recipient, now, sessions = subscribed_office(office)
+    post(runner, "/api/office/runs", {"duration_minutes": 15})
+
+    deliver_pending(sessions, now[0], lambda *args: 503)
+
+    (failure,) = json_logs.events("push failed")
+    assert failure["status"] == 503
+    assert failure["category"] == "new_runs"
+    assert "error" not in failure

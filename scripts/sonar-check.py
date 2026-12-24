@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import IO, cast
 
 REPO = Path(__file__).resolve().parents[1]
 NPM = "npm.cmd" if sys.platform == "win32" else "npm"
@@ -193,10 +194,11 @@ def scan(host, extra_arguments=()):
     """Run the scanner, echoing its output. Return (succeeded, reached_gate)."""
     command = scanner_command(host, ["-Dsonar.qualitygate.wait=true", *extra_arguments])
     reached_gate = False
-    with subprocess.Popen(  # noqa: S603
+    with subprocess.Popen(
         command, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     ) as process:
-        for line in process.stdout:
+        # stdout=PIPE guarantees a stream.
+        for line in cast(IO[str], process.stdout):
             print(line, end="", flush=True)
             reached_gate = reached_gate or SCANNER_GATE_MARKER in line
     return process.returncode == 0, reached_gate

@@ -88,6 +88,31 @@ def test_temporary_access_is_setup_only_and_replacement_revokes_every_session(of
     )
 
 
+def test_temporary_password_lifetime_follows_the_policy_constant(office, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from office import constants
+
+    monkeypatch.setattr(constants, "TEMPORARY_PASSWORD_LIFETIME", timedelta(hours=1))
+    client, now, _ = office
+    token = sign_in(client).json()["csrf_token"]
+    created = create_colleague(client, token).json()
+    assert datetime.fromisoformat(created["expires_at"]) == now[0] + timedelta(hours=1)
+    now[0] += timedelta(minutes=10)
+    path = f"/api/office/colleagues/{created['colleague']['id']}/reset-credentials"
+    reset = mutate(client, token, path, {}).json()
+    assert datetime.fromisoformat(reset["expires_at"]) == now[0] + timedelta(hours=1)
+    client.cookies.clear()
+    now[0] += timedelta(hours=1, microseconds=-1)
+    assert sign_in(client, email="new@example.com", password=reset["temporary_password"]).json()[
+        "requires_password_setup"
+    ]
+    client.cookies.clear()
+    now[0] += timedelta(microseconds=1)
+    response = sign_in(client, email="new@example.com", password=reset["temporary_password"])
+    assert response.status_code == 403
+
+
 def test_temporary_password_expires_at_exact_boundary_including_existing_session(office):
     from datetime import timedelta
 

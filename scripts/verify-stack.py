@@ -10,6 +10,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from typing import IO, cast
 
 import httpx
 from dotenv import dotenv_values, set_key
@@ -54,8 +55,8 @@ class TestStack:
         ):
             raise ValueError("Not a verification stack state directory.")
         values = dotenv_values(self.config, interpolate=False)
-        origin = values["PUBLIC_ORIGIN"]
-        if not re.fullmatch(r"https://localhost:[0-9]+", origin or ""):
+        origin = values.get("PUBLIC_ORIGIN") or ""
+        if not re.fullmatch(r"https://localhost:[0-9]+", origin):
             raise ValueError("Verification stacks must use a localhost HTTPS origin.")
         self.origin = origin
         # Operator Compose and app settings must never redirect this test stack.
@@ -96,19 +97,18 @@ class TestStack:
         root.mkdir(mode=0o700)
         config = root / ".env"
         config.touch(mode=0o600)
+        https_port = str(free_port())
         for key, value in {
             "DATABASE_PASSWORD": "synthetic:p@ss/$word#${UNCHANGED}",
             "SITE_ADDRESS": "localhost",
-            "PUBLIC_ORIGIN": f"https://localhost:{free_port()}",
+            "PUBLIC_ORIGIN": f"https://localhost:{https_port}",
             "HTTP_PORT": str(free_port()),
-            "HTTPS_PORT": "",
+            "HTTPS_PORT": https_port,
             "INITIAL_EMAIL": "colleague@example.com",
             "INITIAL_DISPLAY_NAME": "Test colleague",
             "INITIAL_PASSWORD": "synthetic password only",
         }.items():
             set_key(config, key, value)
-        values = dotenv_values(config)
-        set_key(config, "HTTPS_PORT", values["PUBLIC_ORIGIN"].rsplit(":", 1)[1])
         subprocess.run(
             [
                 sys.executable,
@@ -248,7 +248,8 @@ class TestStack:
                 text=True,
                 errors="replace",
             ) as process:
-                for line in process.stdout:
+                # stdout=PIPE guarantees a stream.
+                for line in cast(IO[str], process.stdout):
                     print(line, end="", flush=True)
                     log.write(line)
                     log.flush()

@@ -32,6 +32,8 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: frontend
       - run: uv run --frozen --no-build --no-sync ruff check
+      - run: uv run --frozen --no-build --no-sync ruff format --check
+      - run: uv run --frozen --no-build --no-sync ty check
       - run: npm run format:check && npm run lint && npm run check-types && npm test && npm run build && npm run build-storybook
         working-directory: frontend
       - name: Storybook interactions and reviewed visual baselines

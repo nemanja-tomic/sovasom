@@ -20,7 +20,5 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_constraint(
-        "ck_request_lines_unavailable_quantity", "request_lines", type_="check"
-    )
+    op.drop_constraint("ck_request_lines_unavailable_quantity", "request_lines", type_="check")
     op.drop_column("request_lines", "unavailable_quantity")

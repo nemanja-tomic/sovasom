@@ -126,7 +126,9 @@ def test_sonarqube_mcp_server_is_pinned_read_only_and_scoped_to_the_project(sona
     assert "-e SONARQUBE_READ_ONLY=true" in sonarqube_command
     assert f"-e SONARQUBE_ORG={properties['sonar.organization']}" in sonarqube_command
     assert f"-e SONARQUBE_PROJECT_KEY={properties['sonar.projectKey']}" in sonarqube_command
-    toolsets = re.search(r"-e SONARQUBE_TOOLSETS=(\S+)", sonarqube_command).group(1).split(",")
+    toolsets_flag = re.search(r"-e SONARQUBE_TOOLSETS=(\S+)", sonarqube_command)
+    assert toolsets_flag
+    toolsets = toolsets_flag.group(1).split(",")
     assert "analysis" not in toolsets
     assert {"issues", "rules", "quality-gates", "security-hotspots"} <= set(toolsets)
 

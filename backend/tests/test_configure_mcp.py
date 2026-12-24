@@ -41,7 +41,8 @@ def test_windows_setup_passes_only_literal_tokens_over_stdin(monkeypatch, tmp_pa
         assert command[0] == "powershell.exe"
         assert all(value not in " ".join(command) for value in tokens.values())
         assert json.loads(input) == tokens
-        assert text and capture_output
+        assert text
+        assert capture_output
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(subprocess, "run", run)

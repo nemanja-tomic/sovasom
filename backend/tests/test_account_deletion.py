@@ -125,8 +125,9 @@ def test_concurrent_administrators_cannot_delete_each_other(office):
 
 
 def test_deleting_former_member_erases_push_registrations_and_preferences(office):
-    from office.notifications.delivery import deliver_pending
     from test_push import device, post, subscribed_office
+
+    from office.notifications.delivery import deliver_pending
 
     admin, member, now, sessions = subscribed_office(office)
     account_id = member.get("/api/auth/session").json()["account"]["id"]
@@ -161,6 +162,8 @@ def test_history_read_rechecks_session_after_concurrent_deletion(office):
     from typing import Annotated
 
     from fastapi import Depends, Request
+    from sqlalchemy.orm import Session
+
     from office.accounts.models import LoginSession
     from office.accounts.routes import (
         authenticated_member,
@@ -168,7 +171,6 @@ def test_history_read_rechecks_session_after_concurrent_deletion(office):
         database,
         office_member,
     )
-    from sqlalchemy.orm import Session
 
     admin, _, _ = office
     token = sign_in(admin).json()["csrf_token"]

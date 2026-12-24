@@ -1,9 +1,10 @@
 from uuid import UUID
 
 import pytest
-from office.accounts.models import Grant
 from test_requests import prepare
 from test_run_lifecycle import headers_for
+
+from office.accounts.models import Grant
 
 pytest_plugins = ["test_run_lifecycle"]
 

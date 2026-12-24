@@ -4,11 +4,14 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from conftest import PUBLIC_ORIGIN
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from office.runs.models import Run, RunCloseJob
 from office.runs.routes import generated_title
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 
 def csrf(client):
@@ -66,7 +69,7 @@ def test_announcement_requires_a_whole_duration_between_one_and_180_minutes(offi
 
 
 def test_duplicate_announcement_shows_conflict_and_active_run(office):
-    client, now, _ = office
+    client, _now, _ = office
     assert sign_in(client).status_code == 200
     headers = {"Origin": "https://testserver", "X-CSRF-Token": csrf(client)}
     first = client.post("/api/office/runs", json={"duration_minutes": 5}, headers=headers)
@@ -140,10 +143,7 @@ def test_cancel_requires_runner_and_confirmation_action_keeps_record(office):
     assert cancelled.json()["status"] == "cancelled"
     assert cancelled.json()["cancelled_reason"] == "Plans changed"
     assert client.get("/api/office/runs/active").json() is None
-    assert (
-        client.get("/api/office/runs/history").json()["runs"][0]["id"]
-        == created.json()["id"]
-    )
+    assert client.get("/api/office/runs/history").json()["runs"][0]["id"] == created.json()["id"]
     with sessions() as db:
         assert db.get(Run, created.json()["id"]).ended_at == now[0]
 
@@ -213,8 +213,8 @@ def test_worker_reclaims_due_job_after_restart_with_postgres_persisted_state(off
     # A fresh worker process recovers the persisted overdue job from PostgreSQL.
     database_url = sessions.kw["bind"].url.render_as_string(hide_password=False)
     worker = subprocess.Popen(
-        [sys.executable, "-m", "office.runs.worker"],
-        env={**os.environ, "DATABASE_URL": database_url, "PYTHONPATH": "backend"},
+        [Path(sys.executable).with_name("office-worker")],
+        env={**os.environ, "DATABASE_URL": database_url, "PUBLIC_ORIGIN": PUBLIC_ORIGIN},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -335,6 +335,7 @@ def test_rollout_keeps_existing_runs_on_legacy_rules_and_the_next_run_uses_cards
         engine.dispose()
     finally:
         drop(name)
+
 
 def test_new_runs_use_request_cards_and_the_flag_survives_reads(office):
     client, now, sessions = office

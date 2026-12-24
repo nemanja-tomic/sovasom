@@ -46,13 +46,13 @@ If the sole active administrator is locked out, a trusted operator with database
 separately named command from the configured backend runtime:
 
 ```sh
-uv run --frozen python -m office.recover_administrator --email admin@example.com
+office-recover-admin --email admin@example.com
 ```
 
-Set `PYTHONPATH=backend` when running from a source checkout. The command requires an initialized
-installation and the existing sole active administrator's email; it cannot create an administrator
-or grant permissions. Confirm identity outside the app, privately hand over its once-shown temporary
-password, and keep its output out of logs, tickets and source control. It revokes all existing
-sessions and requires personal-password replacement within 24 hours. If multiple administrators
-remain, use another administrator's in-app reset. Bootstrap remains a no-op after initialization and
-cannot reset credentials.
+The backend image has the command on its `PATH`. From a source checkout, prefix it with
+`uv run --frozen`. The command requires an initialized installation and the existing sole active
+administrator's email; it cannot create an administrator or grant permissions. Confirm identity
+outside the app, privately hand over its once-shown temporary password, and keep its output out of
+logs, tickets and source control. It revokes all existing sessions and requires personal-password
+replacement within 24 hours. If multiple administrators remain, use another administrator's in-app
+reset. Bootstrap remains a no-op after initialization and cannot reset credentials.

@@ -48,7 +48,7 @@ Install `office` as a real package with one script per command and a single boot
 - `[tool.uv] package = true` with the `uv_build` backend, module `office` under `backend/`.
 - `[project.scripts]`: `office-worker`, `office-setup`, `office-recover-admin`, `office-recording-worker`. Compose, `scripts/`, docs and tests call these scripts. The `python -m` entry blocks are removed, so each command has one invocation.
 - These workarounds are removed: pytest `pythonpath`, Alembic `prepend_sys_path`, Docker `PYTHONPATH`, and the conftest subprocess `PYTHONPATH`.
-- One boot path: `uvicorn office.app:create_app --factory`. `office/main.py` and `[tool.fastapi]` are deleted. The runtime image runs the virtual environment's executables directly instead of through `uv run`.
+- One boot path: `uvicorn office.main:app`. `office/main.py` stays as the entry point and calls `create_app()`; tests keep calling `create_app` with their own settings. `[tool.fastapi]` is deleted because the project does not install `fastapi-cli`, so nothing read it. The runtime image runs the virtual environment's executables directly instead of through `uv run`, and uv is mounted only while installing, so the runtime image does not ship it.
 - One runtime builder module turns `Settings` into an engine and session factory. The app, both workers, both CLIs and `migrations/env.py` use it.
 - The FastAPI lifespan creates the engine on startup and disposes it on shutdown. The workers and CLIs dispose it in a `finally` block. Tests already enter `TestClient` as a context manager, so the lifespan runs in tests.
 

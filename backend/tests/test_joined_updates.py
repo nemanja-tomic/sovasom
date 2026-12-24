@@ -1,5 +1,6 @@
-from office.notifications.delivery import deliver_pending
 from test_push import post, subscribed_office
+
+from office.notifications.delivery import deliver_pending
 
 
 def test_joined_deadline_and_completion_delivery(office):
@@ -86,7 +87,7 @@ def test_administrator_cancellation_includes_runner_without_request(office):
 def test_empty_automatic_cancellation_and_actor_do_not_receive_updates(office):
     from datetime import timedelta
 
-    runner, recipient, now, sessions = subscribed_office(office)
+    _runner, recipient, now, sessions = subscribed_office(office)
     run = post(recipient, "/api/office/runs", {"duration_minutes": 1}).json()
     path = f"/api/office/runs/{run['id']}"
     now[0] += timedelta(minutes=1)

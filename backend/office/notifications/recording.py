@@ -6,21 +6,18 @@ The ordinary production worker always uses WebPushTransport.
 
 import argparse
 import json
-import time
-from datetime import UTC, datetime
 from pathlib import Path
 
 from office.config import Settings
-from office.database import session_factory
-from office.notifications.delivery import deliver_pending
-from office.runs.lifecycle import close_due_runs
+from office.logs import configure_logging
+from office.worker_loop import serve
 
 
 def main():
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    sessions = session_factory(Settings().database_url)
 
     def record(subscription, payload, ttl):
         with args.output.open("a") as output:
@@ -32,13 +29,4 @@ def main():
             )
         return 201
 
-    while True:
-        now = datetime.now(UTC)
-        with sessions() as db:
-            close_due_runs(db, now)
-        deliver_pending(sessions, now, record, clock=lambda: datetime.now(UTC))
-        time.sleep(1)
-
-
-if __name__ == "__main__":
-    main()
+    serve("office-recording-worker", Settings(), record)

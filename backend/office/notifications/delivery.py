@@ -1,15 +1,25 @@
 """Durable, leased delivery. External dispatch is deliberately at least once."""
 
 import json
+import logging
 import uuid
-from datetime import timedelta
+from typing import Protocol, cast
 
 from sqlalchemy import select
 
+from office import constants
 from office.accounts.models import Account, Installation, LoginSession, Membership
 from office.notifications.models import ClosingReminder, Delivery, Preferences, Subscription
 from office.requests.models import SubmittedRequest
 from office.runs.models import Run
+
+logger = logging.getLogger(__name__)
+
+
+class PushResponse(Protocol):
+    """The part of pywebpush's HTTP response that delivery reads."""
+
+    status_code: int
 
 
 def eligible(db, subscription, now, category="new_runs"):
@@ -38,7 +48,7 @@ def enqueue_new_run(db, run, now):
                     run_id=run.id,
                     subscription_id=subscription.id,
                     due_at=now,
-                    expires_at=min(run.closes_at, now + timedelta(minutes=5)),
+                    expires_at=min(run.closes_at, now + constants.PUSH_EXPIRY),
                 )
             )
 
@@ -65,7 +75,7 @@ def enqueue_joined_update(db, run, now, event_type, actor_id):
                     event_key=str(run.revision),
                     event_type=event_type,
                     due_at=now,
-                    expires_at=now + timedelta(minutes=5),
+                    expires_at=now + constants.PUSH_EXPIRY,
                 )
             )
 
@@ -89,10 +99,10 @@ def reconcile_reminders(sessions, now):
         ):
             run = db.get(Run, job.run_id)
             if run and run.status == "accepting":
-                job.due_at = max(now, run.closes_at - timedelta(minutes=2))
+                job.due_at = max(now, run.closes_at - constants.CLOSING_REMINDER_LEAD)
                 job.expires_at = run.closes_at
         for run in db.scalars(select(Run).where(Run.status == "accepting")):
-            if run.closes_at <= now or run.closes_at - timedelta(minutes=2) > now:
+            if run.closes_at <= now or run.closes_at - constants.CLOSING_REMINDER_LEAD > now:
                 continue
             # Initially short runs skip reminders; a deadline edit may enable one.
             if not run.reminders_enabled:
@@ -130,7 +140,7 @@ def reconcile_reminders(sessions, now):
 
 
 def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa: C901
-    """Claim durably before I/O; abandoned claims become available after one minute."""
+    """Claim durably before I/O; abandoned claims become available after the retry delay."""
     reconcile_reminders(sessions, now)
     for _ in range(limit):
         if clock is not None:
@@ -150,7 +160,7 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
                 break
             job.claim = claim = uuid.uuid4()
             job.attempts += 1
-            job.due_at = now + timedelta(minutes=1)
+            job.due_at = now + constants.DELIVERY_RETRY_DELAY
             job_id = job.id
             db.commit()
         with sessions() as db:
@@ -165,7 +175,7 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
             run = db.get(Run, job.run_id)
             if (
                 (job.expires_at <= now and job.category != "closing_reminders")
-                or job.attempts > 5
+                or job.attempts > constants.MAX_DELIVERY_ATTEMPTS
                 or not subscription
                 or not eligible(db, subscription, now, job.category)
                 or not run
@@ -214,10 +224,10 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
                     job.completed_at = now
                     db.commit()
                     continue
-                if run.closes_at - timedelta(minutes=2) > now:
+                if run.closes_at - constants.CLOSING_REMINDER_LEAD > now:
                     job.attempts -= 1
                     job.claim = None
-                    job.due_at = run.closes_at - timedelta(minutes=2)
+                    job.due_at = run.closes_at - constants.CLOSING_REMINDER_LEAD
                     job.expires_at = run.closes_at
                     db.commit()
                     continue
@@ -264,22 +274,38 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
                     )
                     if unavailable:
                         payload["body"] = "Some items were unavailable"
-            try:
-                status = transport(
-                    subscription, payload, max(1, int((job.expires_at - now).total_seconds()))
-                )
-            except Exception:
-                # No endpoints, encryption keys or exception contents in logs.
-                status = 503
+            status = dispatch(transport, job, subscription, payload, now)
             if status in (404, 410):
                 db.delete(subscription)
             elif (
-                200 <= status < 300 or (400 <= status < 500 and status != 429) or job.attempts >= 5
+                200 <= status < 300
+                or (400 <= status < 500 and status != 429)
+                or job.attempts >= constants.MAX_DELIVERY_ATTEMPTS
             ):
                 job.completed_at = now
             else:
-                job.due_at = min(job.expires_at, now + timedelta(seconds=2**job.attempts * 5))
+                backoff = constants.DELIVERY_BACKOFF_BASE * 2**job.attempts
+                job.due_at = min(job.expires_at, now + backoff)
             db.commit()
+
+
+def dispatch(transport, job, subscription, payload, now) -> int:
+    """Send one push for the rest of the job's useful life; return the push service's status.
+
+    A transport error counts as status 503. Any failure is logged with the delivery ID,
+    category and status or exception class only: an exception's text can hold the endpoint URL,
+    so neither it nor the payload is logged.
+    """
+    ttl = max(1, int((job.expires_at - now).total_seconds()))
+    fields = {"delivery_id": job.id, "category": job.category, "attempt": job.attempts}
+    try:
+        status = transport(subscription, payload, ttl)
+    except Exception as error:  # noqa: BLE001 - retry as 503; the text can hold the endpoint
+        logger.warning("push failed", extra={**fields, "error": type(error).__name__})
+        return 503
+    if not 200 <= status < 300:
+        logger.warning("push failed", extra={**fields, "status": status})
+    return status
 
 
 class WebPushTransport:
@@ -306,6 +332,8 @@ class WebPushTransport:
                 vapid_private_key=key,
                 vapid_claims={"sub": self.settings.vapid_subject},
             )
-            return response.status_code
+            # webpush is typed to return a string or a response, but it returns
+            # a string only in curl mode, which this call doesn't use.
+            return cast(PushResponse, response).status_code
         except WebPushException as error:
             return error.response.status_code if error.response is not None else 503

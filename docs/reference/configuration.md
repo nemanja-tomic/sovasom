@@ -29,6 +29,33 @@ paths or independent operator custody. Restrict private files to 0600 and direct
 print rendered configuration to shared logs. See
 [current custody limitations](../operations.md#current-operational-limitations).
 
+## Backend settings and policy
+
+The backend reads deployment settings from the process environment, then from `.env` in the working
+directory. `office-setup --stdin` reads only the environment, and `--env-file` selects another file.
+Settings hold only values that differ between deployments.
+[`backend/office/constants.py`](../../backend/office/constants.py) defines product policy once as
+named constants: session and temporary password lifetimes, the closing-reminder lead time, push
+delivery limits and the office timezone. Change policy there, not through configuration.
+
+`PUBLIC_ORIGIN` is required and has no default. It is the HTTPS origin browsers use to reach the app,
+without a path, for example `https://office.example.com` or `https://localhost:8443`. The API
+accepts state-changing requests only when their `Origin` header matches it.
+
+Every backend process refuses to start without it:
+
+- The API, the workers, `office-setup` and `alembic` report
+  `Set PUBLIC_ORIGIN to the public HTTPS origin`.
+- `office-recover-admin` prints only its fixed failure message.
+- Compose refuses to start the backend and worker services.
+
+Host provisioning writes the origin from the hostname and `public_https_port`. For a source
+checkout, copy it from `.env.example`.
+
+The office timezone is a constant rather than a setting because the frontend hard-codes the same
+zone. A backend-only setting could make backend run titles disagree with the times the browser
+shows.
+
 ## Host setup JSON
 
 Create an ignored private JSON file and replace every placeholder. Generate credentials on a trusted

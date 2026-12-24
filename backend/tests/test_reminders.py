@@ -37,6 +37,37 @@ def test_reminder_tracks_deadline_and_does_not_repeat_after_extension(office):
     assert len([p for p in sent if p["title"] == "Requests closing soon"]) == 1
 
 
+def test_reminder_lead_time_follows_the_policy_constant(office, monkeypatch):
+    from office import constants
+    from office.notifications.delivery import deliver_pending
+
+    monkeypatch.setattr(constants, "CLOSING_REMINDER_LEAD", timedelta(minutes=5))
+    runner, _, now, sessions = subscribed_office(office)
+    short = post(runner, "/api/office/runs", {"duration_minutes": 5}).json()
+    sent = []
+
+    def transport(*args):
+        return sent.append(args[1]) or 201
+
+    deliver_pending(sessions, now[0], transport)
+    now[0] += timedelta(minutes=1)
+    deliver_pending(sessions, now[0], transport)
+    assert [p["title"] for p in sent] == ["New office run"]
+    changed = post(
+        runner,
+        f"/api/office/runs/{short['id']}/deadline",
+        {"revision": short["revision"], "duration_minutes": 15},
+        method="put",
+    )
+    assert changed.status_code == 200
+    now[0] += timedelta(minutes=10, microseconds=-1)
+    deliver_pending(sessions, now[0], transport)
+    assert "Requests closing soon" not in [p["title"] for p in sent]
+    now[0] += timedelta(microseconds=1)
+    deliver_pending(sessions, now[0], transport)
+    assert [p["title"] for p in sent].count("Requests closing soon") == 1
+
+
 def test_initial_short_run_never_reminds(office):
     from office.notifications.delivery import deliver_pending
 
@@ -50,8 +81,9 @@ def test_initial_short_run_never_reminds(office):
 
 
 def test_reminder_category_is_independent_and_fans_out_once(office):
-    from office.notifications.delivery import deliver_pending
     from test_push import device
+
+    from office.notifications.delivery import deliver_pending
 
     runner, recipient, now, sessions = subscribed_office(office)
     second = device()

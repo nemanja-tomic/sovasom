@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.serialization import Encoding
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
 pytestmark = pytest.mark.repo_tooling
 
@@ -346,6 +347,33 @@ def test_site_certificate_reissued_only_when_missing_or_near_expiry(issued):
     assert path.read_bytes() != site.public_bytes(Encoding.PEM)
     path.unlink()
     assert module["ensure_site_certificate"](directory, now)
+
+
+def test_site_certificate_without_a_readable_ca_stops_with_guidance(tmp_path):
+    with pytest.raises(module["LocalTlsError"], match="CA is missing or unreadable"):
+        module["issue_site_certificate"](tmp_path, datetime.now(UTC))
+
+    assert not (tmp_path / "site").exists()
+
+
+def test_site_certificate_refuses_a_ca_key_that_is_not_elliptic_curve(issued):
+    directory, now, *_ = issued
+    (directory / "ca-key.pem").write_bytes(
+        Ed25519PrivateKey.generate().private_bytes(
+            Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
+        )
+    )
+
+    with pytest.raises(module["LocalTlsError"], match="CA is missing or unreadable"):
+        module["issue_site_certificate"](directory, now)
+
+
+def test_site_certificate_refuses_a_corrupt_ca_key(issued):
+    directory, now, *_ = issued
+    (directory / "ca-key.pem").write_text("not a key\n")
+
+    with pytest.raises(module["LocalTlsError"], match="CA is missing or unreadable"):
+        module["issue_site_certificate"](directory, now)
 
 
 def test_secret_material_is_owner_only(issued):

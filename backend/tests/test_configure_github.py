@@ -131,7 +131,7 @@ def test_setup_uploads_complete_configuration_using_stdin_without_printing_paylo
 
 
 def test_check_performs_no_remote_mutations(operator):
-    run, config, setup, log = operator
+    run, config, _setup, log = operator
     original = config.read_text()
     assert run("--check").returncode == 0
     assert config.read_text() == original
@@ -139,7 +139,7 @@ def test_check_performs_no_remote_mutations(operator):
 
 
 def test_invalid_host_input_blocks_all_uploads(operator):
-    run, config, setup, log = operator
+    run, _config, setup, log = operator
     payload = json.loads(setup.read_text())
     payload["hostname"] = "different.example.com"
     setup.write_text(json.dumps(payload))
@@ -148,7 +148,7 @@ def test_invalid_host_input_blocks_all_uploads(operator):
 
 
 def test_failed_upload_can_rerun_and_remove_bootstrap_from_github(operator):
-    run, config, setup, log = operator
+    run, _config, setup, log = operator
     failure = run(FAIL_UPLOAD="1")
     assert failure.returncode != 0
     assert "partially updated" in failure.stderr
@@ -164,7 +164,7 @@ def test_failed_upload_can_rerun_and_remove_bootstrap_from_github(operator):
 
 
 def test_private_backup_identity_is_never_uploaded(operator):
-    run, config, setup, log = operator
+    run, _config, setup, log = operator
     payload = json.loads(setup.read_text())
     payload["backup_recipient"] = "AGE-SECRET-KEY-SYNTHETIC"
     setup.write_text(json.dumps(payload))
@@ -175,7 +175,7 @@ def test_private_backup_identity_is_never_uploaded(operator):
 
 
 def test_first_run_prompts_once_then_reuses_saved_settings(operator):
-    run, config, setup, log = operator
+    run, config, setup, _log = operator
     initial = json.loads(config.read_text())
     config.unlink()
     answers = "\n".join(
@@ -199,7 +199,7 @@ def test_first_run_prompts_once_then_reuses_saved_settings(operator):
 
 
 def test_dotted_repository_name_gets_a_valid_default_namespace(operator):
-    run, config, setup, log = operator
+    run, _config, _setup, log = operator
     result = run(FAKE_REPO="fictional/office.app")
     assert result.returncode == 0, result.stderr
     uploads = [
@@ -209,7 +209,7 @@ def test_dotted_repository_name_gets_a_valid_default_namespace(operator):
 
 
 def test_repository_inputs_must_be_untracked_and_ignored_before_uploads(operator):
-    run, config, setup, log = operator
+    run, config, _setup, log = operator
     values = json.loads(config.read_text())
     values["ssh_identity"] = str(REPO / "README.md")
     config.write_text(json.dumps(values))
@@ -220,7 +220,7 @@ def test_repository_inputs_must_be_untracked_and_ignored_before_uploads(operator
 
 
 def test_custom_port_uploads_separately_and_looks_up_bracketed_host_key(operator):
-    run, config, setup, log = operator
+    run, config, _setup, log = operator
     result = run("--ssh-port", "2222")
     assert result.returncode == 0, result.stderr
     entries = records(log)
@@ -233,7 +233,7 @@ def test_custom_port_uploads_separately_and_looks_up_bracketed_host_key(operator
 
 @pytest.mark.parametrize("port", [0, 65536, True, "9443", "443\nINJECTED=value"])
 def test_invalid_https_ports_block_uploads(operator, port):
-    run, config, setup, log = operator
+    run, _config, setup, log = operator
     values = json.loads(setup.read_text())
     values["https_port"] = port
     setup.write_text(json.dumps(values))
@@ -244,7 +244,7 @@ def test_invalid_https_ports_block_uploads(operator, port):
 
 
 def test_custom_https_mapping_is_uploaded_in_private_setup(operator):
-    run, config, setup, log = operator
+    run, _config, setup, log = operator
     values = json.loads(setup.read_text())
     values.update(https_port=9443, public_https_port=10443, lan_https_port=10443)
     setup.write_text(json.dumps(values))
@@ -266,7 +266,7 @@ def test_custom_https_mapping_is_uploaded_in_private_setup(operator):
     ],
 )
 def test_invalid_lan_https_port_blocks_uploads(operator, lan_port, message):
-    run, config, setup, log = operator
+    run, _config, setup, log = operator
     values = json.loads(setup.read_text())
     values.update(https_port=9443, lan_https_port=lan_port)
     setup.write_text(json.dumps(values))

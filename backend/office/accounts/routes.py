@@ -1,6 +1,5 @@
 import hashlib
 import secrets
-from datetime import timedelta
 from typing import Annotated
 
 from argon2.exceptions import VerificationError
@@ -9,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from office import constants
 from office.accounts.credentials import passwords
 from office.accounts.models import Account, Installation, LoginSession, Membership
 from office.accounts.profiles import account_profile
@@ -16,7 +16,6 @@ from office.accounts.profiles import account_profile
 router = APIRouter(prefix="/api")
 SESSION_COOKIE = "__Host-office_session"
 CSRF_COOKIE = "__Host-office_csrf"
-LIFETIME = timedelta(days=30)
 # Equal-cost verification for unknown email addresses; no usable account credential.
 dummy_hash = passwords.hash(secrets.token_urlsafe(32))
 
@@ -30,7 +29,7 @@ def database(request: Request):
         yield db
 
 
-def current_session(request: Request, db: Session = Depends(database)) -> LoginSession:
+def current_session(request: Request, db: Annotated[Session, Depends(database)]) -> LoginSession:
     token = request.cookies.get(SESSION_COOKIE, "")
     session = db.get(LoginSession, digest(token)) if token else None
     if not session or session.revoked_at or session.expires_at <= request.app.state.now():
@@ -57,8 +56,8 @@ def check_temporary_expiry(account: Account, request: Request):
 
 def authenticated_member(
     request: Request,
-    session: LoginSession = Depends(current_session),
-    db: Session = Depends(database),
+    session: Annotated[LoginSession, Depends(current_session)],
+    db: Annotated[Session, Depends(database)],
 ) -> Account:
     membership = db.get(Membership, session.account_id)
     account = db.get(Account, session.account_id, populate_existing=True)
@@ -71,7 +70,7 @@ def authenticated_member(
 
 
 def office_member(
-    account: Account = Depends(authenticated_member),
+    account: Annotated[Account, Depends(authenticated_member)],
 ) -> Account:
     if account.temporary_password_expires_at is not None:
         raise HTTPException(403, "Choose a personal password before entering the office.")
@@ -80,16 +79,16 @@ def office_member(
 
 def locked_office_member(
     request: Request,
-    account: Annotated[Account, Depends(office_member)],
+    member: Annotated[Account, Depends(office_member)],
     db: Annotated[Session, Depends(database)],
-    session: Annotated[LoginSession, Depends(current_session)],
+    cookie_session: Annotated[LoginSession, Depends(current_session)],
 ):
     # Serialize permission-sensitive writes and recheck access after acquiring the lock.
     db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
-    session = db.get(LoginSession, session.token_hash, populate_existing=True)
+    session = db.get(LoginSession, cookie_session.token_hash, populate_existing=True)
     if not session or session.revoked_at or session.expires_at <= request.app.state.now():
         raise HTTPException(401, "Please sign in again.")
-    account = db.get(Account, account.id, populate_existing=True)
+    account = db.get(Account, member.id, populate_existing=True)
     if not account or not account.enabled:
         raise HTTPException(401, "Please sign in again.")
     membership = db.get(Membership, account.id, populate_existing=True)
@@ -133,7 +132,7 @@ def session_csrf(request: Request, response: Response, session: LoginSession, db
 
 
 @router.get("/auth/csrf")
-def csrf(request: Request, response: Response, db: Session = Depends(database)):
+def csrf(request: Request, response: Response, db: Annotated[Session, Depends(database)]):
     session = db.get(LoginSession, digest(request.cookies.get(SESSION_COOKIE, "")))
     if session and not session.revoked_at and session.expires_at > request.app.state.now():
         return {"csrf_token": session_csrf(request, response, session, db)}
@@ -149,7 +148,10 @@ class Credentials(BaseModel):
 
 @router.post("/auth/login")
 def login(
-    credentials: Credentials, request: Request, response: Response, db: Session = Depends(database)
+    credentials: Credentials,
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(database)],
 ):
     account = db.scalar(
         select(Account)
@@ -180,12 +182,13 @@ def login(
             account_id=account.id,
             csrf_hash=digest(csrf_token),
             created_at=now,
-            expires_at=now + LIFETIME,
+            expires_at=now + constants.SESSION_LIFETIME,
         )
     )
     db.commit()
-    cookie(response, SESSION_COOKIE, token, int(LIFETIME.total_seconds()))
-    cookie(response, CSRF_COOKIE, csrf_token, int(LIFETIME.total_seconds()))
+    max_age = int(constants.SESSION_LIFETIME.total_seconds())
+    cookie(response, SESSION_COOKIE, token, max_age)
+    cookie(response, CSRF_COOKIE, csrf_token, max_age)
     return profile(account, csrf_token, db)
 
 
@@ -193,9 +196,9 @@ def login(
 def session_info(
     request: Request,
     response: Response,
-    account: Account = Depends(authenticated_member),
-    session: LoginSession = Depends(current_session),
-    db: Session = Depends(database),
+    account: Annotated[Account, Depends(authenticated_member)],
+    session: Annotated[LoginSession, Depends(current_session)],
+    db: Annotated[Session, Depends(database)],
 ):
     return profile(account, session_csrf(request, response, session, db), db)
 
@@ -204,8 +207,8 @@ def session_info(
 def logout(
     request: Request,
     response: Response,
-    session: LoginSession = Depends(current_session),
-    db: Session = Depends(database),
+    session: Annotated[LoginSession, Depends(current_session)],
+    db: Annotated[Session, Depends(database)],
 ):
     db.execute(
         update(LoginSession)
@@ -218,7 +221,7 @@ def logout(
 
 
 @router.get("/office/home")
-def home(account: Account = Depends(office_member)):
+def home(account: Annotated[Account, Depends(office_member)]):
     return {"active_run": None, "history": []}
 
 
@@ -231,14 +234,14 @@ def setup_password(
     values: PersonalPassword,
     request: Request,
     response: Response,
-    account: Account = Depends(authenticated_member),
-    session: LoginSession = Depends(current_session),
-    db: Session = Depends(database),
+    member: Annotated[Account, Depends(authenticated_member)],
+    session: Annotated[LoginSession, Depends(current_session)],
+    db: Annotated[Session, Depends(database)],
 ):
     # Serialize replacement with login and other setup attempts for this account.
     account = db.scalar(
         select(Account)
-        .where(Account.id == account.id)
+        .where(Account.id == member.id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -275,8 +278,8 @@ class DisplayName(BaseModel):
 @router.post("/account/profile")
 def edit_profile(
     values: DisplayName,
-    account: Account = Depends(locked_office_member),
-    db: Session = Depends(database),
+    account: Annotated[Account, Depends(locked_office_member)],
+    db: Annotated[Session, Depends(database)],
 ):
     name = values.display_name.strip()
     if not name:
@@ -295,9 +298,9 @@ def change_password(
     values: PasswordChange,
     request: Request,
     response: Response,
-    account: Account = Depends(locked_office_member),
-    session: LoginSession = Depends(current_session),
-    db: Session = Depends(database),
+    account: Annotated[Account, Depends(locked_office_member)],
+    session: Annotated[LoginSession, Depends(current_session)],
+    db: Annotated[Session, Depends(database)],
 ):
     from office.accounts.credentials import lock_account, revoke_sessions
 

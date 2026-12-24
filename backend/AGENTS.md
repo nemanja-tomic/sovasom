@@ -9,7 +9,8 @@ Use `fastapi` (`.agents/skills/fastapi/SKILL.md`) when writing or reviewing Fast
 ## Development tools
 
 - Use uv for backend dependency management, Python installation, and virtual environment management. Run backend commands through `uv run` from the repository root, where `pyproject.toml` and `uv.lock` live.
-- Use Ruff for backend static analysis and linting. Run `uv run ruff check` before completing backend work, even when no commit is being made.
+- Use Ruff for backend static analysis, linting, and formatting. Run `uv run ruff check` and `uv run ruff format --check` before completing backend work, even when no commit is being made. The rule set and its reasons are in `docs/reference/backend/tooling.md`.
+- Use ty for type checking all Python in `backend/`, `scripts/` and `infra/`. Run `uv run ty check` before completing backend work, even when no commit is being made. Its configuration and suppression rules are in `docs/reference/backend/tooling.md`.
 
 ## Versions and dependencies
 

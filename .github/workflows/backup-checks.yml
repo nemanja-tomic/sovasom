@@ -41,6 +41,4 @@ jobs:
       - run: uv sync --frozen
       - run: uv run --frozen ruff check
       - name: Encrypted recovery on disposable PostgreSQL
-        env:
-          PYTHONPATH: backend
         run: uv run --frozen python scripts/verify-backup.py

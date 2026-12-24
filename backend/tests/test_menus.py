@@ -217,7 +217,7 @@ def test_menu_events_require_office_access(office):
 def test_menu_updates_announce_each_confirmed_change_without_private_data(office):
     import asyncio
 
-    client, _, sessions = office
+    client, _, _ = office
     token = sign_in(client).json()["csrf_token"]
     path = "/api/office/menus/coffee/items"
     first = mutate(client, token, path, item()).json()
@@ -249,8 +249,9 @@ def test_menu_updates_announce_each_confirmed_change_without_private_data(office
 def test_menu_updates_stop_when_office_access_is_lost(office):
     import asyncio
 
-    from office.accounts.models import Membership
     from sqlalchemy import update
+
+    from office.accounts.models import Membership
 
     client, _, sessions = office
     sign_in(client)

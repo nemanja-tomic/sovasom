@@ -1,4 +1,6 @@
+import logging
 import secrets
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
@@ -10,20 +12,38 @@ from office.accounts.colleagues import membership_router
 from office.accounts.colleagues import router as colleagues_router
 from office.accounts.routes import CSRF_COOKIE, router
 from office.config import Settings
-from office.database import session_factory
 from office.menus.routes import router as menus_router
 from office.notifications.routes import router as notifications_router
+from office.request_log import RequestLogMiddleware
 from office.requests import models as request_models  # noqa: F401
 from office.requests.routes import router as requests_router
 from office.runs import models as run_models  # noqa: F401
 from office.runs.routes import router as runs_router
+from office.runtime import open_sessions
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None, clock=None) -> FastAPI:
     settings = settings or Settings()
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(server: FastAPI):
+        if hasattr(server.state, "sessions"):
+            # A nested TestClient on the same app shares the running engine; its owner disposes it.
+            yield
+            return
+        with open_sessions(settings) as sessions:
+            server.state.sessions = sessions
+            logger.info("app started")
+            try:
+                yield
+            finally:
+                del server.state.sessions
+                logger.info("app stopped")
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
-    app.state.sessions = session_factory(settings.database_url)
     app.state.now = clock or (lambda: datetime.now(UTC))
 
     @app.middleware("http")
@@ -40,6 +60,9 @@ def create_app(settings: Settings | None = None, clock=None) -> FastAPI:
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    # Added after protect_requests, so it wraps it: CSRF rejections carry the request ID too.
+    app.add_middleware(RequestLogMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, exc):

@@ -141,3 +141,24 @@ def test_reload_failure_restores_previous_certificate_pointer(tmp_path, monkeypa
             },
         )
     assert (tls / "current").readlink() == Path("previous")
+
+
+def test_controller_failure_prints_only_a_fixed_message(tmp_path):
+    config = tmp_path / "controller.json"
+    config.write_text("synthetic-secret-not-json")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(REPO / "scripts/certificates.py"),
+            "--config",
+            str(config),
+            "--hostname",
+            "office.example.com",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert result.stderr == (
+        "Certificate renewal failed; inspect private controller/host configuration.\n"
+    )

@@ -18,7 +18,7 @@ TOKEN = "synthetic-sonar-token-0123456789"
 
 
 @pytest.mark.parametrize(
-    "platform, launcher", [("win32", "npm.cmd"), ("darwin", "npm"), ("linux", "npm")]
+    ("platform", "launcher"), [("win32", "npm.cmd"), ("darwin", "npm"), ("linux", "npm")]
 )
 def test_npm_launcher_for_preflight_and_coverage(platform, launcher, monkeypatch):
     with monkeypatch.context() as patch:
@@ -49,7 +49,7 @@ class FakeSonarApi(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *args):
+    def log_message(self, format, *args):
         pass
 
 

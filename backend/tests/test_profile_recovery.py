@@ -1,4 +1,4 @@
-from conftest import sign_in
+from conftest import PUBLIC_ORIGIN, sign_in
 from httpx import Cookies
 from test_colleagues import activate, mutate
 
@@ -79,6 +79,7 @@ def test_operator_recovery_is_explicit_and_bootstrap_remains_noop(office, databa
     import os
     import subprocess
     import sys
+    from pathlib import Path
 
     from office.config import Settings
     from office.setup import initialize
@@ -86,9 +87,14 @@ def test_operator_recovery_is_explicit_and_bootstrap_remains_noop(office, databa
     client, _, _ = office
     sign_in(client)
     old = Cookies(client.cookies)
-    assert initialize(Settings(_env_file=None, database_url=database_url), {}) is False
-    command = [sys.executable, "-m", "office.recover_administrator", "--email"]
-    env = {**os.environ, "PYTHONPATH": "backend", "DATABASE_URL": database_url}
+    assert (
+        initialize(
+            Settings(_env_file=None, database_url=database_url, public_origin=PUBLIC_ORIGIN), {}
+        )
+        is False
+    )
+    command = [Path(sys.executable).with_name("office-recover-admin"), "--email"]
+    env = {**os.environ, "DATABASE_URL": database_url, "PUBLIC_ORIGIN": PUBLIC_ORIGIN}
     denied = subprocess.run(
         [*command, "wrong@example.com"], env=env, capture_output=True, text=True
     )
@@ -109,9 +115,10 @@ def test_reset_waiting_for_serialization_rechecks_revoked_actor(office):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
+    from sqlalchemy import event, select
+
     from office.accounts.models import Installation, LoginSession
     from office.accounts.routes import digest
-    from sqlalchemy import event, select
 
     client, now, sessions = office
     identity = sign_in(client).json()
@@ -147,6 +154,7 @@ def test_operator_refuses_recovery_with_multiple_administrators(office, database
     import os
     import subprocess
     import sys
+    from pathlib import Path
 
     client, _, _ = office
     identity = sign_in(client).json()
@@ -161,8 +169,12 @@ def test_operator_refuses_recovery_with_multiple_administrators(office, database
         == 200
     )
     response = subprocess.run(
-        [sys.executable, "-m", "office.recover_administrator", "--email", "colleague@example.com"],
-        env={**os.environ, "PYTHONPATH": "backend", "DATABASE_URL": database_url},
+        [
+            Path(sys.executable).with_name("office-recover-admin"),
+            "--email",
+            "colleague@example.com",
+        ],
+        env={**os.environ, "DATABASE_URL": database_url, "PUBLIC_ORIGIN": PUBLIC_ORIGIN},
         capture_output=True,
         text=True,
     )

@@ -50,8 +50,8 @@ reminders. The worker runs continuously, including outside office hours and for 
 ## Isolated transport testing
 
 For isolated integration tests only, run
-`uv run --frozen python -m office.notifications.recording --output /tmp/office-push-recording.jsonl`
-with a synthetic database and `PYTHONPATH=backend`. This replaces only the external transport, runs
+`uv run --frozen office-recording-worker --output /tmp/office-push-recording.jsonl`
+with a synthetic database. This replaces only the external transport, runs
 real database-backed lifecycle/delivery work, and records payloads without network delivery. Never
 point it at an office installation. Recording files are local verification evidence and must stay
 outside tracked paths.

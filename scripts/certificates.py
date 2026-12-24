@@ -107,7 +107,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception:  # noqa: BLE001 - fixed message; errors can contain private host config
         raise SystemExit(
             "Certificate renewal failed; inspect private controller/host configuration."
         ) from None

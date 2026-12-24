@@ -10,8 +10,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -31,10 +34,10 @@ VALIDATE = "/api/authentication/validate"
 
 class FakeSonarApi(BaseHTTPRequestHandler):
     gate = "OK"
-    requests = []
+    requests: ClassVar[list[tuple[str, dict[str, list[str]], str | None]]] = []
     issue_pages = 1
     token_valid = True
-    validate_body = None
+    validate_body: ClassVar[bytes | None] = None
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -69,13 +72,14 @@ class FakeSonarApi(BaseHTTPRequestHandler):
             },
         }
         body = json.dumps(bodies.get(url.path, {})).encode()
-        if url.path == VALIDATE and type(self).validate_body is not None:
-            body = type(self).validate_body
+        validate_body = type(self).validate_body
+        if url.path == VALIDATE and validate_body is not None:
+            body = validate_body
         self.send_response(200)
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *args):
+    def log_message(self, format, *args):
         pass
 
 
@@ -197,6 +201,20 @@ def scan_checkout():
         yield Path(checkout)
 
 
+@dataclass
+class SonarCli:
+    """Runs `sonar-check.py` in the temporary checkout; returns the result and tool calls."""
+
+    repo: Path
+    origin: Path
+    run: Callable[..., tuple[subprocess.CompletedProcess[str], list[dict]]]
+    # The result and tool calls of the latest run that `rerun` compares against.
+    last: tuple[subprocess.CompletedProcess[str] | None, list[dict]] = (None, [])
+
+    def __call__(self, *args, **env):
+        return self.run(*args, **env)
+
+
 @pytest.fixture
 def sonar(tmp_path, api, scan_checkout):
     repo = scan_checkout
@@ -286,9 +304,7 @@ if status['projectStatus']['status'] != 'OK':
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         return result, calls
 
-    run.repo = repo
-    run.origin = origin
-    return run
+    return SonarCli(repo, origin, run)
 
 
 def container_calls(calls, verb):

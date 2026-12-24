@@ -3,3 +3,5 @@ cd frontend
 npm run format:check && npm run lint && npm run check-types || exit 1
 cd ..
 uv run --frozen ruff check || exit 1
+uv run --frozen ruff format --check || exit 1
+uv run --frozen ty check || exit 1

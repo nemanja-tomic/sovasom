@@ -2,8 +2,10 @@ from datetime import timedelta
 
 import pytest
 from conftest import sign_in
-from office.accounts.models import Account, Grant, LoginSession, Membership
 from sqlalchemy import select, update
+
+from office import constants
+from office.accounts.models import Account, Grant, LoginSession, Membership
 
 
 def test_login_survives_new_http_client_and_logout_revokes_copied_cookie(office):
@@ -42,6 +44,19 @@ def test_session_has_exactly_30_days_absolute_lifetime(office):
     now[0] += timedelta(microseconds=1)
     assert client.get("/api/office/home").status_code == 401
     assert client.get("/api/auth/session").status_code == 401
+
+
+def test_session_lifetime_follows_the_policy_constant(office, monkeypatch):
+    monkeypatch.setattr(constants, "SESSION_LIFETIME", timedelta(hours=1))
+    client, now, _ = office
+    response = sign_in(client)
+    cookies = response.headers.get_list("set-cookie")
+    assert len(cookies) == 2
+    assert all("Max-Age=3600" in value for value in cookies)
+    now[0] += timedelta(hours=1, microseconds=-1)
+    assert client.get("/api/office/home").status_code == 200
+    now[0] += timedelta(microseconds=1)
+    assert client.get("/api/office/home").status_code == 401
 
 
 @pytest.mark.parametrize("change", ["membership", "account", "session"])

@@ -94,7 +94,7 @@ def test_rollback_refuses_schema_mismatch_before_starting_old_images(host):
 
 
 def test_healthy_activation_retains_previous_and_clears_maintenance(host):
-    run, root, log = host
+    run, root, _log = host
     (root / "active.json").write_text(json.dumps({"release": "b" * 40, "schema": "0001_accounts"}))
     (root / "maintenance").touch()
     result = run("activate")
@@ -221,7 +221,7 @@ def test_recovery_rechecks_maintenance_under_the_host_lock(host):
     ],
 )
 def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path, ports):
-    run, root, log = host
+    _run, root, log = host
     destination = root / "new-host"
     script = REPO / "scripts/provision-host.py"
     wrapper = (
@@ -266,7 +266,7 @@ def test_unchanged_host_provisioning_preserves_readonly_password(host, tmp_path,
 
 
 def test_failed_role_rotation_can_be_retried_with_retained_input(host):
-    run, root, log = host
+    run, root, _log = host
     payload = json.dumps({"password": "synthetic-only-rotation-32-characters"})
     assert run("rotate-password", payload, FAIL_COMMAND="psql").returncode != 0
     assert (root / "maintenance").exists()
@@ -278,7 +278,7 @@ def test_failed_role_rotation_can_be_retried_with_retained_input(host):
 def test_compatible_rollback_starts_retained_release(host):
     import shutil
 
-    run, root, log = host
+    run, root, _log = host
     prior = root / "releases" / ("b" * 40)
     shutil.copytree(root / "releases" / ("a" * 40), prior)
     (root / "previous.json").write_text(

@@ -1,12 +1,17 @@
 import pytest
 from fastapi.testclient import TestClient
+
 from office.app import create_app
 from office.config import Settings
 
 
 def test_login_csrf_is_rejected_before_database_access():
     app = create_app(
-        Settings(_env_file=None, database_url="postgresql+psycopg://unused:unused@localhost/unused")
+        Settings(
+            _env_file=None,
+            database_url="postgresql+psycopg://unused:unused@localhost/unused",
+            public_origin="https://testserver",
+        )
     )
     client = TestClient(app, base_url="https://testserver")
     response = client.post("/api/auth/login", json={"email": "a@example.com", "password": "secret"})

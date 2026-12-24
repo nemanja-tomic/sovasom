@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -9,6 +9,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from office import constants
 from office.accounts.models import Account, Grant
 from office.accounts.routes import database, locked_office_member
 from office.notifications.delivery import enqueue_joined_update, enqueue_new_run
@@ -19,7 +20,6 @@ from office.runs.lifecycle import cancel_active_run, close_due_runs, close_reque
 from office.runs.models import Run, RunCloseJob
 
 router = APIRouter(prefix="/api/office/runs")
-office_tz = ZoneInfo("Europe/Belgrade")
 
 
 class Announcement(BaseModel):
@@ -81,7 +81,7 @@ def active_runs_query():
 
 
 def generated_title(now):
-    local = now.astimezone(office_tz)
+    local = now.astimezone(ZoneInfo(constants.OFFICE_TIMEZONE))
     period = "morning" if local.hour < 12 else "afternoon" if local.hour < 18 else "evening"
     weekday = (
         "Monday",
@@ -138,7 +138,7 @@ def announce(
         created_at=now,
         closes_at=closes_at,
         duration_minutes=values.duration_minutes,
-        reminders_enabled=values.duration_minutes > 2,
+        reminders_enabled=closes_at - now > constants.CLOSING_REMINDER_LEAD,
         request_cards=True,
     )
     try:
@@ -230,7 +230,7 @@ def change_deadline(
         )
         .with_for_update()
     ):
-        delivery.due_at = max(now, run.closes_at - timedelta(minutes=2))
+        delivery.due_at = max(now, run.closes_at - constants.CLOSING_REMINDER_LEAD)
         delivery.expires_at = run.closes_at
     enqueue_joined_update(db, run, now, "deadline", actor.id)
     db.commit()
@@ -345,7 +345,8 @@ def history(
     next_cursor = None
     if has_more:
         last = page[-1]
-        next_cursor = {"before_ended_at": last.ended_at.isoformat(), "before_id": str(last.id)}
+        ended_at = cast(datetime, last.ended_at)
+        next_cursor = {"before_ended_at": ended_at.isoformat(), "before_id": str(last.id)}
     return {"runs": [serialize_run(run, db) for run in page], "next_cursor": next_cursor}
 
 

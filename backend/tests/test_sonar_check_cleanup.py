@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -22,9 +23,9 @@ GIT_ENV = {
 
 
 class FakeBranchApi(BaseHTTPRequestHandler):
-    branches = []
-    deleted = []
-    auth = []
+    branches: ClassVar[list[dict[str, Any]]] = []
+    deleted: ClassVar[list[str]] = []
+    auth: ClassVar[list[str | None]] = []
 
     def respond(self, payload):
         self.send_response(200)
@@ -43,7 +44,7 @@ class FakeBranchApi(BaseHTTPRequestHandler):
             type(self).deleted.append(parse_qs(parsed.query)["branch"][0])
         self.respond({})
 
-    def log_message(self, *args):
+    def log_message(self, format, *args):
         pass
 
 
@@ -129,7 +130,7 @@ def test_prune_merged_deletes_only_branches_analysed_in_main_history(repo, api):
     assert "Kept unmerged-feature" in result.stdout
     assert "Kept rewritten-feature" in result.stdout
     assert TOKEN not in result.stdout + result.stderr
-    assert all(TOKEN in header for header in FakeBranchApi.auth)
+    assert all(header is not None and TOKEN in header for header in FakeBranchApi.auth)
 
 
 def test_prune_merged_without_token_stops(repo, api):

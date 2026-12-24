@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     vapid_private_key: SecretStr | None = Field(default=None, repr=False)
     vapid_private_key_file: Path | None = Field(default=None, repr=False)
     vapid_subject: str = ""
-    public_origin: str = "https://testserver"
+    public_origin: str
 
     @classmethod
     def settings_customise_sources(
@@ -36,6 +36,13 @@ class Settings(BaseSettings):
             }
 
         return init_settings, env_settings, literal_dotenv
+
+    @model_validator(mode="before")
+    @classmethod
+    def required_public_origin(cls, values):
+        if isinstance(values, dict) and not values.get("public_origin"):
+            raise ValueError("Set PUBLIC_ORIGIN to the public HTTPS origin")
+        return values
 
     @model_validator(mode="after")
     def connection_url(self):

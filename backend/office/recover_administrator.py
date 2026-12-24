@@ -10,15 +10,17 @@ from sqlalchemy import select
 from office.accounts.credentials import lock_account, temporary_credentials
 from office.accounts.models import Account, Grant, Installation, Membership
 from office.config import Settings
-from office.database import session_factory
+from office.logs import configure_logging
+from office.runtime import open_sessions
 
 
 def main():
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--email", required=True, help="Existing sole administrator login email")
     args = parser.parse_args()
     try:
-        with session_factory(Settings().database_url).begin() as db:
+        with open_sessions(Settings()) as sessions, sessions.begin() as db:
             if not db.scalar(select(Installation).where(Installation.id == 1).with_for_update()):
                 raise ValueError("Office is not initialized.")
             administrators = list(
@@ -38,13 +40,9 @@ def main():
                 "expires_at": account.temporary_password_expires_at.isoformat(),
             }
         print(json.dumps(result))
-    except Exception:
+    except Exception:  # noqa: BLE001 - fixed message; errors can contain credentials
         print(
             "Recovery failed. Check the existing sole administrator and database configuration.",
             file=sys.stderr,
         )
         raise SystemExit(1) from None
-
-
-if __name__ == "__main__":
-    main()

@@ -6,8 +6,9 @@ from uuid import UUID
 import pytest
 from conftest import sign_in
 from fastapi.testclient import TestClient
-from office.accounts.models import Membership
 from test_requests import prepare
+
+from office.accounts.models import Membership
 
 
 def test_deadline_moves_from_now_and_stale_updates_do_not_reopen_requests(office):
