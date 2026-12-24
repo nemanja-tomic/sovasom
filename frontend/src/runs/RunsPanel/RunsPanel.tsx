@@ -467,6 +467,7 @@ export function RunsPanel({
             <RequestPanel
               key={run.id}
               mode="summary"
+              expandRequestLink={!pending && !editingDeadline && !cancellation}
               runId={run.id}
               onSaved={(message) => setNotice(message)}
               actions={requestActions}

@@ -77,7 +77,11 @@ test('a colleague announces, shares, cancels and replaces the office run', async
     }),
   ).toBeVisible();
 
-  secondContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  secondContext = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
   const second = await secondContext.newPage();
   await signIn(second);
   await expect(second.locator('#active-run-title')).toHaveText(title, {
@@ -89,7 +93,55 @@ test('a colleague announces, shares, cancels and replaces the office run', async
     ),
   ).toBe(true);
 
+  const runId = new URL(page.url()).searchParams.get('announced');
+  const path = '/runs/' + runId + '/request';
+  const choose = active.getByRole('link', { name: 'Choose items' });
+  const heading = active.getByRole('heading', { name: title });
+  await expect(choose).toHaveAttribute('href', path);
+  // A real pointer hits the extended link over the non-interactive content.
+  for (const target of [
+    heading,
+    active.getByText('Runner: Test colleague'),
+    active.getByText('Time remaining'),
+  ]) {
+    await expect(choose).toBeVisible();
+    await target.click({ force: true });
+    await expect(page).toHaveURL(path);
+    await page.goBack();
+  }
+  await expect(choose).toBeVisible();
+  await active.click({ force: true, position: { x: 30, y: 12 } });
+  await expect(page).toHaveURL(path);
+  await page.goBack();
+  await expect(choose).toBeVisible();
+  for (const options of [
+    { button: 'middle' as const },
+    { modifiers: ['ControlOrMeta' as const] },
+  ]) {
+    const popup = page.context().waitForEvent('page');
+    await heading.click({ ...options, force: true });
+    const tab = await popup;
+    await expect(tab).toHaveURL(path);
+    await tab.close();
+  }
+  await active.getByRole('button', { name: 'Close requests now' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(choose).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(
+    active.getByRole('button', { name: 'Cancel this run' }),
+  ).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(path);
+  await page.goBack();
+  await expect(
+    second.getByRole('link', { name: 'Choose items' }),
+  ).toBeVisible();
+  await second.getByText('Runner: Test colleague').tap({ force: true });
+  await expect(second).toHaveURL(path);
   await page.getByRole('button', { name: 'Cancel this run' }).click();
+  await heading.click({ force: true });
   await expect(page.getByText('Cancel this run?')).toBeVisible();
   await page.getByLabel('Optional reason').fill('Plans changed');
   await page.getByRole('link', { name: 'Menus', exact: true }).click();
@@ -215,6 +267,7 @@ test('runner changes the deadline, shops by contribution and releases the slot',
   });
   for (const minutes of ['40', '5']) {
     await active.getByRole('button', { name: 'Change closing time' }).click();
+    await active.getByText('Time remaining').click({ force: true });
     await active.getByLabel('Minutes from now (1–180)').fill(minutes);
     await page.getByRole('link', { name: 'Menus', exact: true }).click();
     await page.getByRole('link', { name: 'Office runs', exact: true }).click();
@@ -614,6 +667,16 @@ test('an office administrator cancels another runner’s shopping run', async ({
   await runner
     .getByRole('button', { name: 'Announce a 15-minute run' })
     .click();
+  await page.reload();
+  const ownRequest = page.getByRole('link', { name: 'Choose items' });
+  await expect(ownRequest).toBeVisible();
+  const destination = await ownRequest.getAttribute('href');
+  await page.getByText('Time remaining').click({ force: true });
+  await expect(page).toHaveURL(destination!);
+  await page.goBack();
+  await page.getByRole('button', { name: 'Cancel this run' }).click();
+  await page.getByText('Time remaining').click({ force: true });
+  await page.getByRole('button', { name: 'Keep run' }).click();
   await runner.getByRole('link', { name: 'Choose items', exact: true }).click();
   const request = runner.getByRole('region', { name: 'Your request' });
   await request

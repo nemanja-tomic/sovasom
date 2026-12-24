@@ -12,7 +12,7 @@ const run: OfficeRun = {
   title: 'Tuesday morning — The Caffeinated Crumb Expedition',
   status: 'accepting',
   created_at: '2026-12-01T08:30:00+00:00',
-  closes_at: '2026-12-01T08:45:00+00:00',
+  closes_at: new Date(Date.now() + 10 * 60_000).toISOString(),
   duration_minutes: 15,
   cancelled_reason: null,
   revision: 1,
@@ -192,12 +192,43 @@ export const AcceptingWithEmptyShoppingList: Story = {
     },
   },
 };
+export const MemberSubmittedRequest: Story = {
+  args: {
+    accountId: 'another-account',
+    actions: {
+      ...actions,
+      load: async () => run,
+      requests: (id) => ({
+        ...requests(id),
+        load: async () => ({
+          id: 'own-request',
+          revision: 1,
+          estimated_total: '120.00',
+          lines: [
+            {
+              id: 'line',
+              item_id: 'espresso',
+              name: 'Espresso',
+              shop: 'coffee',
+              coffee_choice: 'blend',
+              quantity: 1,
+              unit_price: '120.00',
+              note: '',
+              unavailable_quantity: 0,
+              unavailable: false,
+            },
+          ],
+        }),
+      }),
+    },
+  },
+};
 export const AdministratorActiveRun: Story = {
   args: {
     ...meta.args,
     accountId: 'another-account',
     administrator: true,
-    actions: { ...actions, load: async () => run },
+    actions: { ...actions, requests, load: async () => run },
   },
 };
 export const Shopping: Story = {
@@ -425,6 +456,7 @@ export const ClosingPending: Story = {
   args: {
     actions: {
       ...actions,
+      requests,
       load: async () => run,
       close: () => new Promise<OfficeRun>(() => {}),
     },

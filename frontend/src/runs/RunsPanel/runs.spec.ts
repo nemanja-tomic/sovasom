@@ -213,3 +213,78 @@ test('an unavailable quantity draft can be explicitly discarded', async ({
   await expect(quantity).toHaveValue('0');
   await expect(discard).toHaveCount(0);
 });
+
+test('the runner can open their own request from the run title beside the shopping list', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
+  await page.goto(
+    '/iframe.html?id=office-runs-panel--accepting-with-shopping-list&viewMode=story',
+  );
+  await expect(page.getByRole('link', { name: 'Choose items' })).toBeVisible();
+  // Hit-test the rendered point, even when the link covers the heading.
+  await page
+    .getByRole('heading', { name: /Tuesday morning/ })
+    .click({ force: true });
+  await expect(page).toHaveURL(/\/runs\/synthetic-run\/request$/);
+});
+
+test('closing requests suspends the card but leaves its explicit link visible', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
+  await page.goto(
+    '/iframe.html?id=office-runs-panel--closing-pending&viewMode=story',
+  );
+  await expect(
+    page.getByRole('button', { name: 'Closing requests…' }),
+  ).toBeDisabled();
+  await expect(page.getByRole('link', { name: 'Choose items' })).toBeVisible();
+  const before = page.url();
+  await page
+    .getByRole('heading', { name: /Tuesday morning/ })
+    .click({ force: true });
+  await expect(page).toHaveURL(before);
+});
+
+test('a member can dismiss withdrawal and open their submitted request from the summary', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
+  await page.goto(
+    '/iframe.html?id=office-runs-panel--member-submitted-request&viewMode=story',
+  );
+  const line = page.getByText(/1 × Espresso/);
+  await page.getByRole('button', { name: 'Withdraw request' }).click();
+  await line.click({ force: true });
+  await page.getByRole('button', { name: 'Keep request' }).click();
+  await line.click({ force: true });
+  await expect(page).toHaveURL(/\/runs\/synthetic-run\/request\/edit$/);
+});
+
+for (const [story, state] of [
+  ['accepting-with-shopping-list', 'hover'],
+  ['member-submitted-request', 'focus'],
+  ['administrator-active-run', 'confirmation'],
+]) {
+  test(`@visual runs panel request link ${state}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
+    await page.goto(
+      `/iframe.html?id=office-runs-panel--${story}&viewMode=story`,
+    );
+    const card = page.getByRole('region', { name: /Tuesday morning/ });
+    const link = card.getByRole('link', { name: /Choose items|Edit request/ });
+    await expect(link).toBeVisible();
+    if (state === 'focus') {
+      await page.keyboard.press('Tab');
+      await expect(link).toBeFocused();
+    } else {
+      if (state === 'confirmation')
+        await card.getByRole('button', { name: 'Cancel this run' }).click();
+      await card
+        .getByRole('heading', { name: /Tuesday morning/ })
+        .hover({ force: true });
+    }
+    await expect(card).toHaveScreenshot(`open-run-${state}.png`);
+  });
+}

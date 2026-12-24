@@ -58,10 +58,12 @@ export function RequestPanel({
   actions,
   onConflict,
   mode = 'choose',
+  expandRequestLink = false,
   runId = 'standalone',
   onSaved,
   onDiscard,
 }: {
+  expandRequestLink?: boolean;
   mode?: 'summary' | 'choose' | 'edit';
   runId?: string;
   onSaved?: (message: string) => void;
@@ -187,6 +189,7 @@ export function RequestPanel({
       : item.price
     : null;
   const closed = locked || blocked;
+  const linkClass = expandRequestLink && !pending ? 'request-link' : undefined;
   const sameVersion = (base: RequestSummary) =>
     base.id === saved?.id && base.revision === saved.revision;
   const stale =
@@ -315,7 +318,9 @@ export function RequestPanel({
           </p>
         )}
         {mode === 'summary' && saved === null && !closed && (
-          <ScreenLink href={`/runs/${runId}/request`}>Choose items</ScreenLink>
+          <ScreenLink className={linkClass} href={`/runs/${runId}/request`}>
+            Choose items
+          </ScreenLink>
         )}
         {showingDraft && (closed || stale) && saved && (
           <section aria-label="Latest saved request">
@@ -467,7 +472,10 @@ export function RequestPanel({
             </div>
           ) : (
             <div className="run-actions">
-              <ScreenLink href={`/runs/${runId}/request/edit`}>
+              <ScreenLink
+                className={linkClass}
+                href={`/runs/${runId}/request/edit`}
+              >
                 Edit request
               </ScreenLink>
               <Button

@@ -358,3 +358,50 @@ it('preserves a choose-items draft when another tab submits before editing', asy
   ).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
 });
+
+it('offers only the current summary link through a failed load, retry and withdrawal', async () => {
+  const user = userEvent.setup();
+  const load = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValue(saved);
+  let fail!: (reason: Error) => void;
+  const pending = new Promise<void>((_, reject) => {
+    fail = reject;
+  });
+  const withdraw = vi
+    .fn()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValue(undefined);
+  render(
+    <RequestPanel
+      mode="summary"
+      runId="today"
+      locked={false}
+      actions={{ ...editingActions, load, withdraw }}
+    />,
+  );
+  expect(screen.getByText('Loading your request…')).toBeVisible();
+  expect(screen.queryByRole('link')).toBeNull();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Could not load your request',
+  );
+  expect(screen.queryByRole('link')).toBeNull();
+  window.dispatchEvent(new Event('online'));
+  expect(
+    await screen.findByRole('link', { name: 'Edit request' }),
+  ).toHaveAttribute('href', '/runs/today/request/edit');
+  await user.click(screen.getByRole('button', { name: 'Withdraw request' }));
+  await user.click(screen.getByRole('button', { name: 'Confirm withdrawal' }));
+  expect(screen.getByRole('button', { name: 'Withdrawing…' })).toBeDisabled();
+  expect(screen.queryByRole('link')).toBeNull();
+  fail(new Error('Retry withdrawal'));
+  expect(
+    await screen.findByRole('link', { name: 'Edit request' }),
+  ).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Withdraw request' }));
+  await user.click(screen.getByRole('button', { name: 'Confirm withdrawal' }));
+  expect(
+    await screen.findByRole('link', { name: 'Choose items' }),
+  ).toHaveAttribute('href', '/runs/today/request');
+});

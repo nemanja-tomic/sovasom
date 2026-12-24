@@ -380,6 +380,27 @@ input[type='checkbox'] {
   align-items: start;
   background: var(--green);
 }
+.active-run:has(.request-link) {
+  position: relative;
+  isolation: isolate;
+}
+.active-run .request-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.active-run:has(.request-link)
+  :is(button, summary, input, a:not(.request-link)) {
+  position: relative;
+  z-index: 1;
+}
+@media (hover: hover) {
+  .active-run .request-link:hover::after {
+    box-shadow: inset 0 0 0 3px var(--plum);
+  }
+}
 .active-run h3 {
   font-size: clamp(1.7rem, 4vw, 2.7rem);
   line-height: 1.1;

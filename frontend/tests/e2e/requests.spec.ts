@@ -209,8 +209,10 @@ for (const actor of ['runner', 'member']) {
     await expect(panel.getByText('No sugar', { exact: true })).toBeVisible();
     await expect(panel.getByText('Estimated total: 510.00 RSD')).toBeVisible();
     await expect(panel.getByText('Unavailable', { exact: true })).toBeVisible();
-    await panel.getByRole('link', { name: 'Edit request' }).click();
-    await expect(page).toHaveURL(/\/runs\/[^/]+\/request\/edit$/);
+    await panel
+      .getByRole('heading', { name: 'Submitted request' })
+      .click({ force: true });
+    await expect(page).toHaveURL(requestUrl + '/edit');
     const quantity = panel.getByLabel('Quantity for line 1', { exact: true });
     const save = panel.getByRole('button', { name: 'Save changes' });
     await quantity.fill('3');
@@ -239,12 +241,20 @@ for (const actor of ['runner', 'member']) {
       panel.getByText('1 × Request test pastry · 200.00 RSD'),
     ).toBeVisible();
     await panel.getByRole('button', { name: 'Withdraw request' }).click();
+    await page.getByText('Time remaining').click({ force: true });
+    await expect(
+      panel.getByRole('button', { name: 'Confirm withdrawal' }),
+    ).toBeVisible();
     await panel.getByRole('button', { name: 'Confirm withdrawal' }).click();
     await expect(
       panel.getByText('Your request draft', { exact: true }),
     ).toBeVisible();
     await page.reload();
-    await page.getByRole('link', { name: 'Choose items', exact: true }).click();
+    await expect(
+      page.getByRole('link', { name: 'Choose items' }),
+    ).toBeVisible();
+    await page.getByText('Time remaining').click({ force: true });
+    await expect(page).toHaveURL(requestUrl);
     await items.selectOption({ label: 'Request test pastry' });
     await expect(
       panel.getByRole('button', { name: 'Submit request' }),

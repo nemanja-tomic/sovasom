@@ -1,5 +1,6 @@
 import { VisitDrafts } from '@/runs/VisitDrafts/VisitDrafts';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -566,4 +567,55 @@ test('keeps the list visible while a closing-time change is saved', async () => 
   await user.click(screen.getByRole('button', { name: 'Save closing time' }));
   await waitFor(() => expect(changeDeadline).toHaveBeenCalled());
   expect(await screen.findByText('2 × Espresso · blend')).toBeVisible();
+});
+
+test('the request link follows the current run and expires before the next poll', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-23T09:14:59Z'));
+  try {
+    const load = vi
+      .fn<RunActions['load']>()
+      .mockResolvedValueOnce(run)
+      .mockResolvedValueOnce({ ...run, id: 'replacement' })
+      .mockResolvedValue({ ...run, id: 'replacement', status: 'shopping' });
+    await act(async () => {
+      renderPanel({
+        load,
+        announce: vi.fn(),
+        cancel: vi.fn(),
+        requests: () => ({
+          load: async () => null,
+          menus: async () => [],
+          submit: vi.fn(),
+          edit: vi.fn(),
+          withdraw: vi.fn(),
+        }),
+      });
+    });
+    expect(screen.getByRole('link', { name: 'Choose items' })).toHaveAttribute(
+      'href',
+      '/runs/run-1/request',
+    );
+    await act(async () => {
+      fireEvent(window, new Event('focus'));
+    });
+    expect(screen.getByRole('link', { name: 'Choose items' })).toHaveAttribute(
+      'href',
+      '/runs/replacement/request',
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByText('Closing now')).toBeVisible();
+    expect(screen.queryByRole('link')).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(
+      screen.getByText('Requests are closed. The runner is shopping.'),
+    ).toBeVisible();
+    expect(screen.queryByRole('link')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
