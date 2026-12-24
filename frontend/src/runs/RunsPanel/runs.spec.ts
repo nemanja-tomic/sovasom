@@ -1,4 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function openRunStory(page: Page, story: string) {
+  await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
+  await page.goto(`/iframe.html?id=office-runs-panel--${story}&viewMode=story`);
+}
 
 test('the shopping list expands colleague contributions by shop', async ({
   page,
@@ -153,10 +158,7 @@ for (const [story, text] of [
   ['accepting-with-empty-shopping-list', 'No requests submitted yet.'],
 ]) {
   test(`@visual runs panel ${story}`, async ({ page }) => {
-    await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
-    await page.goto(
-      `/iframe.html?id=office-runs-panel--${story}&viewMode=story`,
-    );
+    await openRunStory(page, story);
     const outcome = page;
     await expect(outcome.getByText(text, { exact: true })).toBeVisible();
     if (story === 'deadline-edit') {
@@ -217,10 +219,7 @@ test('an unavailable quantity draft can be explicitly discarded', async ({
 test('the runner can open their own request from the run title beside the shopping list', async ({
   page,
 }) => {
-  await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
-  await page.goto(
-    '/iframe.html?id=office-runs-panel--accepting-with-shopping-list&viewMode=story',
-  );
+  await openRunStory(page, 'accepting-with-shopping-list');
   await expect(page.getByRole('link', { name: 'Choose items' })).toBeVisible();
   // Hit-test the rendered point, even when the link covers the heading.
   await page
@@ -232,10 +231,7 @@ test('the runner can open their own request from the run title beside the shoppi
 test('closing requests suspends the card but leaves its explicit link visible', async ({
   page,
 }) => {
-  await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
-  await page.goto(
-    '/iframe.html?id=office-runs-panel--closing-pending&viewMode=story',
-  );
+  await openRunStory(page, 'closing-pending');
   await expect(
     page.getByRole('button', { name: 'Closing requests…' }),
   ).toBeDisabled();
@@ -250,10 +246,7 @@ test('closing requests suspends the card but leaves its explicit link visible', 
 test('a member can dismiss withdrawal and open their submitted request from the summary', async ({
   page,
 }) => {
-  await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
-  await page.goto(
-    '/iframe.html?id=office-runs-panel--member-submitted-request&viewMode=story',
-  );
+  await openRunStory(page, 'member-submitted-request');
   const line = page.getByText(/1 × Espresso/);
   await page.getByRole('button', { name: 'Withdraw request' }).click();
   await line.click({ force: true });
@@ -268,10 +261,7 @@ for (const [story, state] of [
   ['administrator-active-run', 'confirmation'],
 ]) {
   test(`@visual runs panel request link ${state}`, async ({ page }) => {
-    await page.clock.setFixedTime(new Date('2026-12-01T08:35:00Z'));
-    await page.goto(
-      `/iframe.html?id=office-runs-panel--${story}&viewMode=story`,
-    );
+    await openRunStory(page, story);
     const card = page.getByRole('region', { name: /Tuesday morning/ });
     const link = card.getByRole('link', { name: /Choose items|Edit request/ });
     await expect(link).toBeVisible();

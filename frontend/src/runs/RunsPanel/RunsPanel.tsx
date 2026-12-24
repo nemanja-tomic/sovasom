@@ -179,6 +179,18 @@ export function RunsPanel({
     };
   }, [invalidateRefresh, refresh]);
 
+  const deadline =
+    run?.status === 'accepting' ? Date.parse(run.closes_at) : undefined;
+  // The deadline can fall between countdown ticks.
+  useEffect(() => {
+    if (deadline === undefined) return;
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.max(0, deadline - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
+
   const requestRunId = run?.id;
   const requestActions = useMemo(
     () => (requestRunId ? actions.requests?.(requestRunId) : undefined),
@@ -245,8 +257,8 @@ export function RunsPanel({
   }
 
   const remaining =
-    run && run.status === 'accepting' && now
-      ? Math.max(0, Math.ceil((new Date(run.closes_at).getTime() - now) / 1000))
+    deadline !== undefined && now
+      ? Math.max(0, Math.ceil((deadline - now) / 1000))
       : 0;
   const isRunner = run?.runner_id === accountId;
   const canCancel = isRunner || administrator;
@@ -475,10 +487,7 @@ export function RunsPanel({
                 setNotice(message);
                 if (!saving.current) void refresh();
               }}
-              locked={
-                run.status !== 'accepting' ||
-                new Date(run.closes_at).getTime() <= now
-              }
+              locked={deadline === undefined || deadline <= now}
             />
           )}
           {canCancel && !cancellation && (

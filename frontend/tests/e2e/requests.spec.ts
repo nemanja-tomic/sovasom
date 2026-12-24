@@ -209,10 +209,27 @@ for (const actor of ['runner', 'member']) {
     await expect(panel.getByText('No sugar', { exact: true })).toBeVisible();
     await expect(panel.getByText('Estimated total: 510.00 RSD')).toBeVisible();
     await expect(panel.getByText('Unavailable', { exact: true })).toBeVisible();
+    const savedRequest = async () => {
+      const response = await page.request.get(
+        '/api/office' + new URL(requestUrl).pathname,
+      );
+      await expect(response).toBeOK();
+      return response.json();
+    };
+    const beforeOpening = await savedRequest();
     await panel
       .getByRole('heading', { name: 'Submitted request' })
       .click({ force: true });
     await expect(page).toHaveURL(requestUrl + '/edit');
+    await expect(
+      panel.getByLabel('Quantity for line 1', { exact: true }),
+    ).toHaveValue('2');
+    await page.goBack();
+    await expect(
+      panel.getByRole('link', { name: 'Edit request' }),
+    ).toBeVisible();
+    expect(await savedRequest()).toEqual(beforeOpening);
+    await panel.getByRole('link', { name: 'Edit request' }).click();
     const quantity = panel.getByLabel('Quantity for line 1', { exact: true });
     const save = panel.getByRole('button', { name: 'Save changes' });
     await quantity.fill('3');

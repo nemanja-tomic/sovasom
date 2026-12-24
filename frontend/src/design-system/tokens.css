@@ -384,6 +384,11 @@ input[type='checkbox'] {
   position: relative;
   isolation: isolate;
 }
+.active-run .request-link,
+.active-run .request-link::after {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: color-mix(in srgb, var(--plum) 18%, transparent);
+}
 .active-run .request-link::after {
   content: '';
   position: absolute;

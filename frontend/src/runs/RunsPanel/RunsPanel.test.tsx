@@ -571,7 +571,7 @@ test('keeps the list visible while a closing-time change is saved', async () => 
 
 test('the request link follows the current run and expires before the next poll', async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date('2026-11-23T09:14:59Z'));
+  vi.setSystemTime(new Date('2026-11-23T09:14:59.900Z'));
   try {
     const load = vi
       .fn<RunActions['load']>()
@@ -604,12 +604,12 @@ test('the request link follows the current run and expires before the next poll'
       '/runs/replacement/request',
     );
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(100);
     });
     expect(screen.getByText('Closing now')).toBeVisible();
     expect(screen.queryByRole('link')).toBeNull();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(4000);
+      await vi.advanceTimersByTimeAsync(4900);
     });
     expect(
       screen.getByText('Requests are closed. The runner is shopping.'),
