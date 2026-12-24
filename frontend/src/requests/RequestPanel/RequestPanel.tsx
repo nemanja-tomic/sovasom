@@ -1,3 +1,9 @@
+import {
+  maxLines,
+  maxQuantity,
+  draftTotal,
+  requestInput,
+} from '@/requests/requestLines';
 import { useEffect, useRef, useState } from 'react';
 import { ScreenLink } from '@/shared/ScreenLink/ScreenLink';
 import { useVisitDraft } from '@/shared/drafts/drafts';
@@ -14,6 +20,8 @@ import { Postcard } from '@/design-system/Postcard/Postcard';
 
 export type RequestActions = {
   menus: () => Promise<ShopMenu[]>;
+  /** Calls back when connected and after each confirmed menu change; returns a stop function. */
+  watchMenus?: (onChange: () => void) => () => void;
   load: () => Promise<RequestSummary | null>;
   submit: (lines: RequestInput[]) => Promise<RequestSummary>;
   edit: (
@@ -30,28 +38,6 @@ type DraftLine = RequestInput & {
   unit_price: string;
   unavailable_quantity?: number;
 };
-
-const maxQuantity = 2147483647;
-const maxLines = 200;
-
-function requestInput({
-  item_id,
-  quantity,
-  note,
-  coffee_choice,
-}: DraftLine): RequestInput {
-  return { item_id, quantity, note, coffee_choice };
-}
-
-function draftTotal(lines: DraftLine[]) {
-  const cents = lines.reduce(
-    (sum, line) =>
-      sum +
-      BigInt(Math.round(Number(line.unit_price) * 100)) * BigInt(line.quantity),
-    0n,
-  );
-  return `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
-}
 
 export function RequestPanel({
   locked,

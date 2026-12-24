@@ -1,6 +1,6 @@
 # 02: Request and adjust items on cards
 
-Status: ready-for-agent
+Status: done
 Blocked by: None
 
 Parent: [Request coffee and bakery items in one tap](../spec.md)

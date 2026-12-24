@@ -32,7 +32,11 @@ export type ItemValues = {
   available: boolean;
   retired: boolean;
 };
-export type MenuItem = ItemValues & { id: string; position: number };
+export type MenuItem = ItemValues & {
+  id: string;
+  position: number;
+  favourite_position?: number | null;
+};
 export type ShopMenu = { id: string; name: string; items: MenuItem[] };
 type RequestLineDetails = Pick<
   SavedRequestLine,
@@ -65,6 +69,8 @@ export type ShoppingGroup = RequestLineDetails & {
 };
 export type RunHistoryCursor = { before_ended_at: string; before_id: string };
 export type OfficeRun = {
+  // Fixed when the run is announced; absent means the legacy draft-and-note workflow.
+  request_cards?: boolean;
   id: string;
   runner_id: string | null;
   runner_name: string;
@@ -121,6 +127,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code?: string,
   ) {
     super(message);
   }
@@ -136,6 +143,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     throw new ApiError(
       response.status,
       body.detail || 'Could not reach the office. Try again.',
+      response.headers.get('X-Error-Code') ?? undefined,
     );
   }
   return response.status === 204 ? (undefined as T) : response.json();
@@ -238,6 +246,11 @@ export const api = {
   cancelRun: (csrf: string, run: OfficeRun, reason?: string) =>
     changeRun(csrf, run, 'cancel', { reason }),
   menus: () => request<ShopMenu[]>('/office/menus'),
+  watchMenus: (onChange: () => void) => {
+    const source = new EventSource('/api/office/menus/events');
+    source.addEventListener('menu', onChange);
+    return () => source.close();
+  },
   saveMenuItem: (
     csrf: string,
     shop: string,
@@ -248,6 +261,12 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: JSON.stringify(values),
+    }),
+  curateFavourites: (csrf: string, ids: string[]) =>
+    request<void>('/office/menus/favourites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ ids }),
     }),
   reorderMenu: (csrf: string, shop: string, ids: string[]) =>
     request<void>(`/office/menus/${shop}/items/reorder`, {

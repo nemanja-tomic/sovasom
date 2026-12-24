@@ -101,7 +101,10 @@ def test_maintainer_grant_is_independent_and_revocation_applies_to_existing_sess
     ).json()
     member_cookies = Cookies(client.cookies)
     path = "/api/office/menus/coffee/items"
-    assert mutate(client, identity["csrf_token"], path, item()).status_code == 201
+    added = mutate(client, identity["csrf_token"], path, item())
+    assert added.status_code == 201
+    ids = [added.json()["id"]]
+    assert mutate(client, identity["csrf_token"], FAVOURITES, {"ids": ids}).status_code == 200
     assert client.get("/api/office/colleagues").status_code == 403
     for invalid in [
         item(blend_price=None),
@@ -126,4 +129,138 @@ def test_maintainer_grant_is_independent_and_revocation_applies_to_existing_sess
     client.cookies.clear()
     client.cookies.update(member_cookies)
     assert mutate(client, identity["csrf_token"], path, item()).status_code == 403
+    assert mutate(client, identity["csrf_token"], FAVOURITES, {"ids": []}).status_code == 403
+    assert favourites(client) == ids
     assert client.get("/api/office/menus").status_code == 200
+
+
+FAVOURITES = "/api/office/menus/favourites"
+COFFEE = "/api/office/menus/coffee/items"
+
+
+def favourites(client):
+    rows = [
+        row
+        for shop in client.get("/api/office/menus").json()
+        for row in shop["items"]
+        if row["favourite_position"] is not None
+    ]
+    return [row["id"] for row in sorted(rows, key=lambda row: row["favourite_position"])]
+
+
+def test_office_favourites_persist_in_curated_order_across_shops(office):
+    client, _, _ = office
+    token = sign_in(client).json()["csrf_token"]
+    coffee = mutate(client, token, COFFEE, item()).json()["id"]
+    bread = item("Bread", kind="other", price="120", blend_price=None, specialty_price=None)
+    bakery = mutate(client, token, "/api/office/menus/bakery/items", bread).json()["id"]
+    for ids in [[bakery, coffee], [coffee, bakery], []]:
+        assert mutate(client, token, FAVOURITES, {"ids": ids}).status_code == 200
+        assert favourites(client) == ids
+
+
+def test_invalid_favourites_leave_all_six_slots_intact(office):
+    client, _, _ = office
+    token = sign_in(client).json()["csrf_token"]
+    ids = [mutate(client, token, COFFEE, item(str(i))).json()["id"] for i in range(7)]
+    retired = mutate(client, token, COFFEE, item(retired=True)).json()["id"]
+    assert mutate(client, token, FAVOURITES, {"ids": ids[:6]}).status_code == 200
+    for invalid in [ids, [ids[0]] * 2, [retired], ["00000000-0000-0000-0000-000000000000"]]:
+        assert mutate(client, token, FAVOURITES, {"ids": invalid}).status_code == 422
+        assert favourites(client) == ids[:6]
+
+
+def test_retirement_alone_removes_a_favourite(office):
+    client, _, _ = office
+    token = sign_in(client).json()["csrf_token"]
+    ids = [mutate(client, token, COFFEE, item(name)).json()["id"] for name in ["A", "B"]]
+    assert mutate(client, token, FAVOURITES, {"ids": ids}).status_code == 200
+    assert mutate(client, token, COFFEE + "/reorder", {"ids": ids[::-1]}).status_code == 200
+    path = f"{COFFEE}/{ids[0]}"
+    for available in [False, True]:
+        assert mutate(client, token, path, item("A", available=available)).status_code == 200
+        assert favourites(client) == ids
+    assert mutate(client, token, path, item("A", retired=True)).status_code == 200
+    assert favourites(client) == ids[1:]
+    assert mutate(client, token, path, item("A")).status_code == 200
+    assert favourites(client) == ids[1:]
+
+
+def test_administrator_can_curate_without_menu_maintenance(office):
+    client, _, _ = office
+    token = sign_in(client).json()["csrf_token"]
+    coffee = mutate(client, token, COFFEE, item()).json()["id"]
+    colleague = activate(client, token, "admin@example.com")
+    path = f"/api/office/colleagues/{colleague}/permissions"
+    assert mutate(client, token, path, {"is_administrator": True}).status_code == 200
+    token = sign_in(
+        client, email="admin@example.com", password="personal synthetic password"
+    ).json()["csrf_token"]
+    assert mutate(client, token, FAVOURITES, {"ids": [coffee]}).status_code == 200
+    assert favourites(client) == [coffee]
+    assert mutate(client, token, COFFEE, item()).status_code == 403
+
+
+def watch(app, client):
+    from office.accounts.routes import SESSION_COOKIE, digest
+    from office.menus.routes import menu_updates
+
+    token_hash = digest(client.cookies[SESSION_COOKIE])
+    return menu_updates(app, token_hash, interval=0.01)
+
+
+def test_menu_events_require_office_access(office):
+    client, _, _ = office
+    assert client.get("/api/office/menus/events").status_code == 401
+
+
+def test_menu_updates_announce_each_confirmed_change_without_private_data(office):
+    import asyncio
+
+    client, _, sessions = office
+    token = sign_in(client).json()["csrf_token"]
+    path = "/api/office/menus/coffee/items"
+    first = mutate(client, token, path, item()).json()
+    second = mutate(client, token, path, item("Espresso")).json()
+    app = client.app
+
+    async def scenario():
+        updates = watch(app, client)
+        seen = [await anext(updates)]
+        for change in (
+            lambda: mutate(client, token, path + "/reorder", {"ids": [second["id"], first["id"]]}),
+            lambda: mutate(client, token, f"{path}/{first['id']}", item("Renamed")),
+            lambda: mutate(client, token, f"{path}/{first['id']}", item(available=False)),
+            lambda: mutate(client, token, f"{path}/{first['id']}", item(retired=True)),
+        ):
+            assert change().status_code == 200
+            seen.append(await asyncio.wait_for(anext(updates), 5))
+        # A reconnecting client is told the current version immediately.
+        resumed = await asyncio.wait_for(anext(watch(app, client)), 5)
+        await updates.aclose()
+        return seen, resumed
+
+    seen, resumed = asyncio.run(scenario())
+    assert len(set(seen)) == len(seen)
+    assert resumed == seen[-1]
+    assert all(len(version) == 64 and "Espresso" not in version for version in seen)
+
+
+def test_menu_updates_stop_when_office_access_is_lost(office):
+    import asyncio
+
+    from office.accounts.models import Membership
+    from sqlalchemy import update
+
+    client, _, sessions = office
+    sign_in(client)
+
+    async def scenario():
+        updates = watch(client.app, client)
+        await anext(updates)
+        with sessions() as db:
+            db.execute(update(Membership).values(active=False))
+            db.commit()
+        return [version async for version in updates]
+
+    assert asyncio.run(asyncio.wait_for(scenario(), 5)) == []

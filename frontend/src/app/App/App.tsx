@@ -70,6 +70,7 @@ export function App() {
       detail: api.runDetail,
       requests: (id: string) => ({
         menus: api.menus,
+        watchMenus: api.watchMenus,
         load: () => api.ownRequest(id),
         submit: (lines) => api.submitRequest(csrfToken!, id, lines),
         edit: (saved, lines) => api.editRequest(csrfToken!, id, saved, lines),
@@ -275,6 +276,13 @@ export function App() {
             menus={
               <Menus
                 load={api.menus}
+                curate={
+                  state.identity.account.is_administrator ||
+                  state.identity.account.is_menu_maintainer
+                    ? (ids) =>
+                        api.curateFavourites(state.identity!.csrf_token, ids)
+                    : undefined
+                }
                 save={
                   state.identity.account.is_menu_maintainer
                     ? (shop, id, values) =>

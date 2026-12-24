@@ -1,6 +1,6 @@
 # 04: Undo the last tap
 
-Status: ready-for-agent
+Status: done
 Blocked by: 03
 
 Parent: [Request coffee and bakery items in one tap](../spec.md)

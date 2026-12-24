@@ -2,6 +2,7 @@
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import threading
@@ -14,6 +15,29 @@ pytestmark = pytest.mark.repo_tooling
 
 REPO = Path(__file__).resolve().parents[2]
 TOKEN = "synthetic-sonar-token-0123456789"
+
+
+@pytest.mark.parametrize(
+    "platform, launcher", [("win32", "npm.cmd"), ("darwin", "npm"), ("linux", "npm")]
+)
+def test_npm_launcher_for_preflight_and_coverage(platform, launcher, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", platform)
+        script = runpy.run_path(str(REPO / "scripts/sonar-check.py"))
+
+    calls = []
+
+    def fail_run(command, cwd, **kwargs):
+        calls.append((command, cwd))
+        return False
+
+    monkeypatch.setitem(script["coverage_reports"].__globals__, "run", fail_run)
+    assert script["preflight_failure"]("https://example.invalid")
+    assert not script["coverage_reports"]()
+    assert calls == [
+        ([launcher, "ls", "--all"], REPO / "frontend"),
+        ([launcher, "run", "test", "--", "--coverage"], REPO / "frontend"),
+    ]
 
 
 class FakeSonarApi(BaseHTTPRequestHandler):

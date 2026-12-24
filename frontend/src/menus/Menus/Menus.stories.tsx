@@ -74,6 +74,45 @@ export default {
   args: { load: async () => sampleMenus },
 } satisfies Meta<typeof Menus>;
 export const Browse: StoryObj<typeof Menus> = {};
+function favouritesStory(initial: string[], readOnly = false) {
+  let ids = initial;
+  const bread = sampleMenus[1].items[0];
+  return {
+    load: async () =>
+      sampleMenus.map((shop) => ({
+        ...shop,
+        items: [
+          ...shop.items,
+          ...(shop.id === 'bakery'
+            ? [
+                { ...bread, id: 'roll', name: 'Cinnamon roll', position: 2 },
+                { ...bread, id: 'bun', name: 'Bun', position: 3 },
+              ]
+            : []),
+        ].map((item) => ({
+          ...item,
+          favourite_position: ids.includes(item.id)
+            ? ids.indexOf(item.id)
+            : null,
+        })),
+      })),
+    curate: readOnly
+      ? undefined
+      : async (next: string[]) => {
+          ids = next;
+        },
+  };
+}
+const partial = ['bread', 'chocolate', 'coffee-one'];
+export const Administrator: StoryObj<typeof Menus> = {
+  args: favouritesStory([]),
+};
+export const ReadOnly: StoryObj<typeof Menus> = {
+  args: favouritesStory(partial, true),
+};
+export const Full: StoryObj<typeof Menus> = {
+  args: favouritesStory([...partial, 'juice', 'bun', 'roll']),
+};
 export const Maintenance: StoryObj<typeof Menus> = {
   args: {
     save: async (_shop, id, values) => ({
@@ -88,6 +127,9 @@ export const Empty: StoryObj<typeof Menus> = {
   args: {
     load: async () => sampleMenus.map((shop) => ({ ...shop, items: [] })),
   },
+};
+export const Maintainer: StoryObj<typeof Menus> = {
+  args: { ...Maintenance.args, ...favouritesStory(partial) },
 };
 export const Loading: StoryObj<typeof Menus> = {
   args: { load: () => new Promise(() => {}) },

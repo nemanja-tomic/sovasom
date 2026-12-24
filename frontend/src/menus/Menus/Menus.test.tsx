@@ -131,3 +131,102 @@ test('menu draft survives screen navigation, warns on unload and clears on disca
   await user.click(screen.getByRole('button', { name: 'Edit Flat white' }));
   expect(screen.getByLabelText('Item name')).toHaveValue('Flat white');
 });
+
+test('curators add a coffee once across both choices, reorder and remove favourites', async () => {
+  let ids: string[] = ['two'];
+  const load = async () =>
+    [coffee, bakery].map((shop) => ({
+      ...shop,
+      items: shop.items.map((item) => ({
+        ...item,
+        favourite_position: ids.includes(item.id) ? ids.indexOf(item.id) : null,
+      })),
+    }));
+  const curate = vi.fn(async (next: string[]) => {
+    ids = next;
+  });
+  render(<Menus load={load} curate={curate} />);
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Add Flat white to favourites' }),
+  );
+  expect(await screen.findByText('2 of 6 slots used')).toBeVisible();
+  expect(curate).toHaveBeenCalledWith(['two', 'one']);
+  expect(
+    screen.queryByRole('button', { name: 'Add Flat white to favourites' }),
+  ).toBeNull();
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Move Flat white up in favourites' }),
+  );
+  expect(curate).toHaveBeenLastCalledWith(['one', 'two']);
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Remove Bread from favourites' }),
+  );
+  expect(curate).toHaveBeenLastCalledWith(['one']);
+});
+
+test('a full list keeps unavailable favourites and blocks additional items', async () => {
+  const items = Array.from({ length: 7 }, (_, index) => ({
+    ...bakery.items[0],
+    id: String(index),
+    name: `Pastry ${index}`,
+    available: index !== 2,
+    favourite_position: index < 6 ? index : null,
+  }));
+  render(<Menus load={async () => [{ ...bakery, items }]} curate={vi.fn()} />);
+  const list = await screen.findByRole('region', { name: 'Office favourites' });
+  expect(within(list).getByText('6 of 6 slots used')).toBeVisible();
+  expect(within(list).getAllByRole('listitem')[2]).toHaveTextContent(
+    'Pastry 2 · Bakery · Currently unavailable',
+  );
+  expect(
+    screen.getByRole('button', { name: 'Add Pastry 6 to favourites' }),
+  ).toBeDisabled();
+});
+
+test('reordering sends unavailable favourites so they keep their positions', async () => {
+  let ids = ['0', '1', '2'];
+  const load = async () => [
+    {
+      ...bakery,
+      items: ids.map((id) => ({
+        ...bakery.items[0],
+        id,
+        name: `Pastry ${id}`,
+        available: id !== '1',
+        favourite_position: ids.indexOf(id),
+      })),
+    },
+  ];
+  const curate = vi.fn(async (next: string[]) => {
+    ids = next;
+  });
+  render(<Menus load={load} curate={curate} />);
+  await userEvent.click(
+    await screen.findByRole('button', {
+      name: 'Move Pastry 2 up in favourites',
+    }),
+  );
+  expect(curate).toHaveBeenCalledWith(['0', '2', '1']);
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Remove Pastry 0 from favourites' }),
+  );
+  expect(curate).toHaveBeenLastCalledWith(['2', '1']);
+});
+
+test('a rejected curation keeps the saved order and reports lost access', async () => {
+  const curate = vi
+    .fn()
+    .mockRejectedValue(
+      new Error(
+        'Only administrators and menu maintainers can change favourites.',
+      ),
+    );
+  render(<Menus load={async () => [coffee]} curate={curate} />);
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Add Flat white to favourites' }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Only administrators',
+  );
+  expect(screen.getByText('0 of 6 slots used')).toBeVisible();
+});

@@ -41,7 +41,14 @@ test('maintenance validation, pending and save failure', async ({ page }) => {
       );
   }
 });
-for (const story of ['browse', 'maintenance']) {
+for (const story of [
+  'browse',
+  'maintenance',
+  'administrator',
+  'maintainer',
+  'full',
+  'read-only',
+]) {
   test(`@visual menus ${story}`, async ({ page }) => {
     await page.goto(`/iframe.html?id=office-menus--${story}&viewMode=story`);
     await expect(
@@ -51,6 +58,19 @@ for (const story of ['browse', 'maintenance']) {
       await page
         .getByRole('button', { name: 'Edit Flat white', exact: true })
         .click();
+    if (story === 'read-only' || story === 'maintainer') {
+      const favourites = page.getByRole('region', {
+        name: 'Office favourites',
+      });
+      await expect(
+        favourites
+          .getByRole('listitem')
+          .filter({ hasText: 'Hot chocolate' })
+          .getByText(/Currently unavailable/),
+      ).toBeVisible();
+      if (story === 'read-only')
+        await expect(favourites.getByRole('button')).toHaveCount(0);
+    }
     await expect(page).toHaveScreenshot(`menus-${story}.png`, {
       fullPage: true,
       animations: 'disabled',

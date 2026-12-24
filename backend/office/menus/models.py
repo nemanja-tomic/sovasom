@@ -3,10 +3,12 @@
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Integer, Numeric, String, Uuid
+from sqlalchemy import Boolean, CheckConstraint, Integer, Numeric, String, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from office.database import Base
+
+FAVOURITE_SLOTS = 6
 
 
 class MenuItem(Base):
@@ -16,6 +18,15 @@ class MenuItem(Base):
         CheckConstraint("kind IN ('coffee', 'other') AND (kind != 'coffee' OR shop = 'coffee')"),
         CheckConstraint("length(trim(name)) > 0"),
         CheckConstraint("position >= 0"),
+        CheckConstraint(
+            f"favourite_position BETWEEN 0 AND {FAVOURITE_SLOTS - 1}", name="favourite_slot"
+        ),
+        UniqueConstraint(
+            "favourite_position",
+            name="unique_favourite_slot",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
         CheckConstraint(
             "(kind = 'coffee' AND price IS NULL AND blend_price >= 0 "
             "AND specialty_price >= 0 AND blend_price IS NOT NULL "
@@ -35,3 +46,4 @@ class MenuItem(Base):
     available: Mapped[bool] = mapped_column(Boolean, default=True)
     retired: Mapped[bool] = mapped_column(Boolean, default=False)
     position: Mapped[int] = mapped_column(Integer)
+    favourite_position: Mapped[int | None] = mapped_column(Integer)

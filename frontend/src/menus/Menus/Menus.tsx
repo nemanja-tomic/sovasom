@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useVisitDraft } from '@/shared/drafts/drafts';
+import { favouriteSlots } from '@/shared/favourites';
 import type { MenuItem, ShopMenu, ItemValues } from '@/shared/api/api';
 import { Button } from '@/design-system/Button/Button';
 import { Postcard } from '@/design-system/Postcard/Postcard';
@@ -191,10 +192,12 @@ export function MenuItemForm({
 
 export function Menus({
   load,
+  curate,
   save,
   reorder,
 }: {
   load: () => Promise<ShopMenu[]>;
+  curate?: (ids: string[]) => Promise<void>;
   save?: (
     shop: string,
     id: string | undefined,
@@ -265,6 +268,38 @@ export function Menus({
       setPending(false);
     }
   }
+  const favourites = menus
+    .flatMap((shop) =>
+      shop.items
+        .filter((item) => item.favourite_position != null && !item.retired)
+        .map((item) => ({ ...item, shop: shop.name })),
+    )
+    .sort((a, b) => a.favourite_position! - b.favourite_position!);
+  const ids = favourites.map((item) => item.id);
+  function updateFavourites(next: string[]) {
+    if (!curate) return;
+    void perform(async () => {
+      await curate(next);
+      setMenus((rows) =>
+        rows.map((shop) => ({
+          ...shop,
+          items: shop.items.map((item) => ({
+            ...item,
+            favourite_position: next.includes(item.id)
+              ? next.indexOf(item.id)
+              : null,
+          })),
+        })),
+      );
+      setNotice('Office favourites saved.');
+    });
+  }
+  function moveFavourite(index: number, offset: number) {
+    const next = [...ids];
+    [next[index], next[index + offset]] = [next[index + offset], next[index]];
+    updateFavourites(next);
+  }
+  const busy = pending || !!editing;
   return (
     <section className="stack menus" aria-labelledby="menus-title">
       <div className="menu-heading">
@@ -298,6 +333,68 @@ export function Menus({
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
+      {menus.length > 0 && (curate || ids.length > 0) && (
+        <section className="stack" aria-label="Office favourites">
+          <div className="menu-heading">
+            <h3>Office favourites</h3>
+            <p>
+              {ids.length} of {favouriteSlots} slots used
+            </p>
+          </div>
+          {!ids.length && (
+            <p>
+              Add favourites from either shop below. Both coffee choices share
+              one slot.
+            </p>
+          )}
+          {ids.length > 0 && (
+            <ol className="stack">
+              {favourites.map(({ id, name, shop, available }, index) => (
+                <li key={id}>
+                  <div className="menu-heading">
+                    <span>
+                      <strong>{name}</strong> · {shop}
+                      {!available && ' · Currently unavailable'}
+                    </span>
+                    {curate && (
+                      <div className="menu-actions">
+                        <Button
+                          variant="secondary"
+                          disabled={busy || index === 0}
+                          aria-label={`Move ${name} up in favourites`}
+                          onClick={() => moveFavourite(index, -1)}
+                        >
+                          Move up
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          disabled={busy || index === ids.length - 1}
+                          aria-label={`Move ${name} down in favourites`}
+                          onClick={() => moveFavourite(index, 1)}
+                        >
+                          Move down
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          disabled={busy}
+                          aria-label={`Remove ${name} from favourites`}
+                          onClick={() =>
+                            updateFavourites(
+                              ids.filter((value) => value !== id),
+                            )
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
       {menus.map((shop) => (
         <section key={shop.id} className="stack" aria-label={shop.name}>
           <div className="menu-heading">
@@ -319,6 +416,16 @@ export function Menus({
               .filter((item) => save || !item.retired)
               .map((item, index) => (
                 <MenuItemCard key={item.id} item={item}>
+                  {curate && !item.retired && !ids.includes(item.id) && (
+                    <Button
+                      variant="secondary"
+                      disabled={busy || ids.length >= favouriteSlots}
+                      aria-label={`Add ${item.name} to favourites`}
+                      onClick={() => updateFavourites([...ids, item.id])}
+                    >
+                      Add to favourites
+                    </Button>
+                  )}
                   {save && (
                     <div className="menu-actions">
                       <Button

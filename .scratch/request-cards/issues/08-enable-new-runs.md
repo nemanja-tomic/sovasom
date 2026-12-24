@@ -1,6 +1,6 @@
 # 08: Switch over on the next new run
 
-Status: ready-for-agent
+Status: done
 Blocked by: 04, 05, 07
 
 Parent: [Request coffee and bakery items in one tap](../spec.md)

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { DraftContext } from '@/shared/drafts/drafts';
+import { SaveContext, type VisitSaves } from '@/shared/drafts/saves';
 
 /** Mount once per authenticated account visit; unmount on any loss of access. */
 export function VisitDrafts({
@@ -25,5 +26,10 @@ export function VisitDrafts({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
-  return <DraftContext value={{ drafts, setDrafts }}>{children}</DraftContext>;
+  const [saves] = useState<VisitSaves>(() => new Map());
+  return (
+    <SaveContext value={saves}>
+      <DraftContext value={{ drafts, setDrafts }}>{children}</DraftContext>
+    </SaveContext>
+  );
 }

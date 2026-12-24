@@ -64,6 +64,7 @@ def serialize_run(run: Run, db: Session):
         "closes_at": run.closes_at.isoformat(),
         "duration_minutes": run.duration_minutes,
         "revision": run.revision,
+        "request_cards": run.request_cards,
         "cancelled_reason": run.cancelled_reason,
         "ended_at": run.ended_at.isoformat() if run.ended_at else None,
     }
@@ -138,6 +139,7 @@ def announce(
         closes_at=closes_at,
         duration_minutes=values.duration_minutes,
         reminders_enabled=values.duration_minutes > 2,
+        request_cards=True,
     )
     try:
         db.add(run)

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './legacy-run';
 import { announceRun } from './announce-run';
 
 async function signIn(page: Page, email: string, password: string) {

@@ -69,6 +69,10 @@ test('maintained menus persist for members with independent coffee prices and de
   await expect(
     card.locator('xpath=preceding-sibling::*[1]'),
   ).toHaveAccessibleName(`Juice ${suffix}`);
+  await page
+    .getByRole('button', { name: `Add ${bread} to favourites` })
+    .click();
+  await expect(page.getByRole('status')).toHaveText('Office favourites saved.');
   await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
   await page
     .getByLabel('Display name', { exact: true })
@@ -102,6 +106,12 @@ test('maintained menus persist for members with independent coffee prices and de
     member.getByRole('region', { name, exact: true }).getByText('260.00 RSD'),
   ).toBeVisible();
   await expect(member.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+  const favourites = member.getByRole('region', { name: 'Office favourites' });
+  await expect(favourites.getByText(bread)).toBeVisible();
+  await expect(favourites.getByRole('button')).toHaveCount(0);
+  await expect(
+    member.getByRole('button', { name: /to favourites$/ }),
+  ).toHaveCount(0);
   expect(
     await member.evaluate(async () => {
       const identity = await (await fetch('/api/auth/session')).json();
@@ -156,6 +166,22 @@ test('maintained menus persist for members with independent coffee prices and de
   await maintainer.click();
   await expect(maintainer).toBeChecked();
   await member
+    .getByRole('button', { name: `Add Juice ${suffix} to favourites` })
+    .click({ timeout: 12000 });
+  await expect(favourites.getByText(`Juice ${suffix}`)).toBeVisible();
+  await member
+    .getByRole('button', { name: `Move Juice ${suffix} up in favourites` })
+    .click();
+  await expect(favourites.getByRole('listitem').first()).toContainText(
+    `Juice ${suffix}`,
+  );
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
+  const saved = page.getByRole('region', { name: 'Office favourites' });
+  await expect(saved.getByRole('listitem').first()).toContainText(
+    `Juice ${suffix}`,
+  );
+  await page.getByRole('link', { name: 'Colleagues', exact: true }).click();
+  await member
     .getByRole('button', { name: `Edit ${bread}`, exact: true })
     .click({ timeout: 12000 });
   await member.getByLabel('Item name').fill(`Unfinished ${bread}`);
@@ -168,6 +194,22 @@ test('maintained menus persist for members with independent coffee prices and de
     `Unfinished ${bread}`,
   );
   await expect(member.getByLabel('Item name')).toBeDisabled();
+  await expect(favourites.getByRole('button')).toHaveCount(0);
+  expect(
+    await member.evaluate(async () => {
+      const identity = await (await fetch('/api/auth/session')).json();
+      return (
+        await fetch('/api/office/menus/favourites', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': identity.csrf_token,
+          },
+          body: JSON.stringify({ ids: [] }),
+        })
+      ).status;
+    }),
+  ).toBe(403);
   await expect(
     member.getByRole('button', { name: 'Save item', exact: true }),
   ).toHaveCount(0);
@@ -193,4 +235,11 @@ test('maintained menus persist for members with independent coffee prices and de
   await expect(member.getByLabel('Item name')).toHaveValue(bread);
   await member.getByRole('button', { name: 'Cancel', exact: true }).click();
   await context.close();
+  await page.getByRole('link', { name: 'Menus', exact: true }).click();
+  for (const item of [bread, `Juice ${suffix}`]) {
+    await saved
+      .getByRole('button', { name: `Remove ${item} from favourites` })
+      .click();
+    await expect(saved.getByText(item)).toHaveCount(0);
+  }
 });

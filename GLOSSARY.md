@@ -32,7 +32,17 @@ The maintained selection of items offered by one of the office's shops.
 An office colleague designated to maintain the shop menus.
 
 **Office favourites**:
-An ordered selection of up to six items from both **shop menus**, chosen by an **office administrator** or **menu maintainer** for colleagues to see first when making a **request**.
+An ordered selection of up to six items from both **shop menus**, chosen by an **office administrator** or **menu maintainer** for colleagues to see first when making a **request**. A temporarily unavailable favourite is hidden from the **card grid** but keeps its position; retiring an item removes it.
+
+**Request card**:
+A tappable item card in the **card grid**. One tap requests the item and keeps the grid open; its − / quantity / + controls change that item's **request line**, with Blend and Specialty kept separate for coffee.
+
+**Card grid**:
+The **Choose items** and **Edit request** screen for a **run** that uses request cards. It shows up to six **request cards** first, **office favourites** at the front, with a live summary of the **request** and its estimated total. Changes save automatically until the **closing deadline**, and removing the last item withdraws the request.
+_Avoid_: Item picker
+
+**Legacy draft-and-note run**:
+A **run** announced before request cards were introduced. It keeps the draft form with notes and an explicit submit until it ends; every later run uses the **card grid**.
 
 **Request line**:
 An item selection within a colleague's request, with a quantity, a coffee choice where applicable, and an optional note.
@@ -57,7 +67,6 @@ A run ended without completion, either by the runner or an office administrator,
 
 **Unavailable quantity**:
 The portion of a requested quantity the runner records as unobtainable on a particular run, preserved alongside the original request.
-
 
 **Closing reminder**:
 A reminder that a run will soon stop accepting requests, intended for a colleague who has not submitted a request.

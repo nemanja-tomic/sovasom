@@ -1,6 +1,6 @@
 # 07: Update open grids across sessions
 
-Status: ready-for-agent
+Status: done
 Blocked by: 06
 
 Parent: [Request coffee and bakery items in one tap](../spec.md)

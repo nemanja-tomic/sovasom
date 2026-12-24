@@ -1,6 +1,6 @@
 # 05: Recover from failed or conflicting saves
 
-Status: ready-for-agent
+Status: done
 Blocked by: 03
 
 Parent: [Request coffee and bakery items in one tap](../spec.md)

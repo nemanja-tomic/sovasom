@@ -343,3 +343,52 @@ def test_request_mutation_racing_exact_deadline_keeps_shopping_contribution(offi
             assert mutation.result().status_code == 409
             assert closing.result().json()["status"] == "shopping"
     assert client.get(path).json() == saved
+
+
+def submitted(office):
+    client, now, headers, item, path = prepare(office)
+    line = {"item_id": item["id"], "quantity": 1, "coffee_choice": "blend"}
+    saved = client.post(path, headers=headers, json={"lines": [line]}).json()
+    return client, now, headers, item, path, saved
+
+
+def test_stale_edit_and_withdrawal_are_rejected_and_the_latest_request_survives(office):
+    client, _, headers, _, path, saved = submitted(office)
+    target = f"{path}/{saved['id']}"
+    line_id = saved["lines"][0]["id"]
+    newer = client.put(
+        target,
+        headers=headers,
+        json={"revision": saved["revision"], "lines": [{"line_id": line_id, "quantity": 3}]},
+    )
+    assert newer.status_code == 200
+    stale = {"revision": saved["revision"]}
+    edit = client.put(
+        target, headers=headers, json=stale | {"lines": [{"line_id": line_id, "quantity": 2}]}
+    )
+    assert edit.status_code == 409
+    assert client.delete(target, headers=headers, params=stale).status_code == 409
+    assert client.get(path).json() == newer.json()
+    assert newer.json()["lines"][0]["quantity"] == 3
+
+
+@pytest.mark.parametrize("action", ["close", "cancel"])
+def test_edits_and_withdrawals_stop_when_the_run_ends_early(office, action):
+    client, _, headers, _, path, saved = submitted(office)
+    run_path = path.removesuffix("/request")
+    run = client.get("/api/office/runs/active").json()
+    body = {"revision": run["revision"]} | (
+        {"reason": "Plans changed"} if action == "cancel" else {}
+    )
+    assert client.post(f"{run_path}/{action}", headers=headers, json=body).status_code == 200
+    target = f"{path}/{saved['id']}"
+    revision = {"revision": saved["revision"]}
+    line_id = saved["lines"][0]["id"]
+    edit = client.put(
+        target, headers=headers, json=revision | {"lines": [{"line_id": line_id, "quantity": 2}]}
+    )
+    withdraw = client.delete(target, headers=headers, params=revision)
+    assert (edit.status_code, withdraw.status_code) == (409, 409)
+    assert "closed" in edit.json()["detail"]
+    assert edit.headers["X-Error-Code"] == withdraw.headers["X-Error-Code"] == "requests_closed"
+    assert client.get(path).json() == saved

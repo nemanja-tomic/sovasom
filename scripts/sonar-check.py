@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+NPM = "npm.cmd" if sys.platform == "win32" else "npm"
 # The only place the scanner version is defined; the build server calls this script.
 SCANNER_IMAGE = "sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0"
 DEFAULT_HOST = "https://sonarcloud.io"
@@ -91,7 +92,7 @@ def test_backend_command():
 
 def coverage_reports(database_url=None):
     # The frontend suite is much faster, so its failures surface before the backend suite runs.
-    frontend = run(["npm", "run", "test", "--", "--coverage"], REPO / "frontend")
+    frontend = run([NPM, "run", "test", "--", "--coverage"], REPO / "frontend")
     return frontend and backend_tests(
         "--cov", "--cov-report=xml:coverage.xml", database_url=database_url
     )
@@ -378,7 +379,7 @@ def precondition_failure(branch):
 def preflight_failure(host):
     """Return the refusal message when the scan would fail for an environment reason."""
     # Without --all, npm ls ignores missing transitive packages.
-    if not run(["npm", "ls", "--all"], REPO / "frontend", stdout=subprocess.DEVNULL):
+    if not run([NPM, "ls", "--all"], REPO / "frontend", stdout=subprocess.DEVNULL):
         return (
             "Frontend dependencies do not match package.json "
             "(missing, extraneous or invalid packages). Run npm ci in frontend/, then rerun."

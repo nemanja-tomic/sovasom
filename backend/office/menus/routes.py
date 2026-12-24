@@ -1,10 +1,15 @@
 """Member browsing and explicitly granted menu maintenance."""
 
+import asyncio
+import hashlib
+import json
+from collections.abc import AsyncIterator
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -16,9 +21,15 @@ from pydantic import (
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from office.accounts.models import Account, Grant
-from office.accounts.routes import database, locked_office_member, office_member
-from office.menus.models import MenuItem
+from office.accounts.models import Account, Grant, LoginSession, Membership
+from office.accounts.routes import (
+    SESSION_COOKIE,
+    database,
+    digest,
+    locked_office_member,
+    office_member,
+)
+from office.menus.models import FAVOURITE_SLOTS, MenuItem
 
 router = APIRouter(prefix="/api/office/menus")
 Shop = Literal["coffee", "bakery"]
@@ -63,6 +74,7 @@ class ItemView(ItemValues):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     position: int
+    favourite_position: int | None
 
     @field_serializer("price", "blend_price", "specialty_price")
     def display_money(self, value):
@@ -86,11 +98,7 @@ def items(db, shop):
     )
 
 
-@router.get("")
-def browse(
-    actor: Annotated[Account, Depends(office_member)],
-    db: Annotated[Session, Depends(database)],
-):
+def catalogue(db):
     return [
         {
             "id": shop,
@@ -99,6 +107,65 @@ def browse(
         }
         for shop, name in [("coffee", "Coffee shop"), ("bakery", "Bakery")]
     ]
+
+
+@router.get("")
+def browse(
+    actor: Annotated[Account, Depends(office_member)],
+    db: Annotated[Session, Depends(database)],
+):
+    return catalogue(db)
+
+
+def menu_version(db) -> str:
+    shops = [
+        {**shop, "items": [item.model_dump(mode="json") for item in shop["items"]]}
+        for shop in catalogue(db)
+    ]
+    return hashlib.sha256(json.dumps(shops, sort_keys=True).encode()).hexdigest()
+
+
+def read_state(app, token_hash: str) -> str | None:
+    """The current menu version, or None once the session no longer has office access."""
+    with app.state.sessions() as db:
+        session = db.get(LoginSession, token_hash)
+        if not session or session.revoked_at or session.expires_at <= app.state.now():
+            return None
+        account = db.get(Account, session.account_id)
+        membership = db.get(Membership, session.account_id)
+        if (
+            not account
+            or not account.enabled
+            or account.temporary_password_expires_at is not None
+            or not membership
+            or not membership.active
+        ):
+            return None
+        return menu_version(db)
+
+
+async def menu_updates(app, token_hash: str, interval: float) -> AsyncIterator[str]:
+    """Yield the current menu version at once, then again after every change."""
+    last = None
+    while True:
+        version = await asyncio.to_thread(read_state, app, token_hash)
+        if version is None:
+            return
+        if version != last:
+            last = version
+            yield version
+        await asyncio.sleep(interval)
+
+
+@router.get("/events", response_class=EventSourceResponse)
+async def menu_events(
+    request: Request,
+    actor: Annotated[Account, Depends(office_member, scope="function")],
+) -> AsyncIterator[ServerSentEvent]:
+    """Announce menu versions only; clients fetch the menu through the authorised endpoint."""
+    token_hash = digest(request.cookies.get(SESSION_COOKIE, ""))
+    async for version in menu_updates(request.app, token_hash, interval=1.0):
+        yield ServerSentEvent(event="menu", id=version, data=version)
 
 
 def validate_shop(shop, values):
@@ -125,6 +192,33 @@ def add(
 
 class Reorder(BaseModel):
     ids: list[UUID] = Field(max_length=10000)
+
+
+class Favourites(BaseModel):
+    ids: list[UUID] = Field(max_length=FAVOURITE_SLOTS)
+
+
+@router.post("/favourites")
+def curate(
+    values: Favourites,
+    actor: Annotated[Account, Depends(locked_office_member)],
+    db: Annotated[Session, Depends(database)],
+) -> dict[str, bool]:
+    if not any(db.get(Grant, (actor.id, role)) for role in ("administrator", "menu_maintainer")):
+        raise HTTPException(403, "Only administrators and menu maintainers can change favourites.")
+    positions = {id: index for index, id in enumerate(values.ids)}
+    rows = db.scalars(
+        select(MenuItem).where(
+            MenuItem.favourite_position.is_not(None) | MenuItem.id.in_(values.ids)
+        )
+    ).all()
+    eligible = {row.id for row in rows if not row.retired}
+    if len(eligible.intersection(positions)) != len(values.ids):
+        raise HTTPException(422, "Choose distinct, current menu items.")
+    for row in rows:
+        row.favourite_position = positions.get(row.id)
+    db.commit()
+    return {"saved": True}
 
 
 @router.post("/{shop}/items/reorder")
@@ -158,5 +252,7 @@ def edit(
         raise HTTPException(404, "Menu item not found.")
     for key, value in values.model_dump().items():
         setattr(row, key, value)
+    if row.retired:
+        row.favourite_position = None
     db.commit()
     return row

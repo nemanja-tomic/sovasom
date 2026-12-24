@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './legacy-run';
 import { announceRun } from './announce-run';
 
 test('administrator hands off a credential and manages office membership across devices', async ({

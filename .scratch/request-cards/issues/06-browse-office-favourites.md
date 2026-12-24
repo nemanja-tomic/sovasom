@@ -1,6 +1,6 @@
 # 06: Browse favourites and the full menu
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01, 02
 
 Parent: [Request coffee and bakery items in one tap](../spec.md)

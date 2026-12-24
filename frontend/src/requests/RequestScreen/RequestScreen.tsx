@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, type OfficeRun } from '@/shared/api/api';
 import type { RunActions } from '@/runs/RunsPanel/RunsPanel';
 import { RequestPanel } from '@/requests/RequestPanel/RequestPanel';
+import { RequestGrid } from '@/requests/RequestGrid/RequestGrid';
 import { ScreenLink } from '@/shared/ScreenLink/ScreenLink';
 import { navigate } from '@/shared/navigation/navigation';
 
@@ -19,6 +20,7 @@ export function RequestScreen({
 }) {
   const [run, setRun] = useState<OfficeRun>();
   const [error, setError] = useState('');
+  const refreshRef = useRef<() => void>(undefined);
   const [now, setNow] = useState(() => Date.now());
   const requestActions = useMemo(() => actions.requests?.(id), [actions, id]);
   useEffect(() => {
@@ -43,6 +45,7 @@ export function RequestScreen({
         }
       }
     }
+    refreshRef.current = () => void refresh();
     void refresh();
     const poll = window.setInterval(() => void refresh(), 5000);
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
@@ -85,7 +88,26 @@ export function RequestScreen({
           <ScreenLink href={`/runs/${id}`}>
             View run details and your outcome
           </ScreenLink>
-          {requestActions && (
+          {run.request_cards && (
+            <p>
+              Runner: {run.runner_name} · Closes{' '}
+              {new Date(run.closes_at).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </p>
+          )}
+          {requestActions && run.request_cards && (
+            <RequestGrid
+              key={id}
+              runId={id}
+              refreshRun={() => refreshRef.current?.()}
+              deadline={Date.parse(run.closes_at)}
+              locked={locked}
+              actions={requestActions}
+            />
+          )}
+          {requestActions && !run.request_cards && (
             <RequestPanel
               key={`${id}:${editing}`}
               runId={id}

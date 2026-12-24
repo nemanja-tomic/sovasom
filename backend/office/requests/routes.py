@@ -98,7 +98,11 @@ def require_open_run(db, run_id, request):
     run = db.get(Run, run_id)
     if not run or run.status != "accepting" or now >= run.closes_at:
         db.commit()
-        raise HTTPException(409, "Requests are closed for this run.")
+        raise HTTPException(
+            409,
+            "Requests are closed for this run.",
+            headers={"X-Error-Code": "requests_closed"},
+        )
 
 
 def require_current_request(db, run_id, account_id, request_id, revision):

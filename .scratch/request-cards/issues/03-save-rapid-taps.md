@@ -1,6 +1,6 @@
 # 03: Save rapid taps together
 
-Status: ready-for-agent
+Status: done
 Blocked by: 02
 
 Parent: [Request coffee and bakery items in one tap](../spec.md)

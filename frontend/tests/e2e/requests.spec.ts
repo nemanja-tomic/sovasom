@@ -1,9 +1,14 @@
 import { expect, test } from '@playwright/test';
+import { presentAsLegacyRun, test as legacyTest } from './legacy-run';
+import { retireMenuItems } from './retire-menu-items';
 
-for (const actor of ['runner', 'member']) {
-  test(`${actor} edits, withdraws and re-submits a request after menu changes`, async ({
-    page,
-  }) => {
+for (const actor of ['runner', 'member', 'cards']) {
+  const title =
+    actor === 'cards'
+      ? 'cards edit and withdraw a member request separately from the runner'
+      : `${actor} edits, withdraws and re-submits a request after menu changes`;
+  const journey = actor === 'cards' ? test : legacyTest;
+  journey(title, async ({ page }) => {
     test.setTimeout(180_000);
     await page.goto('/');
     await page
@@ -16,6 +21,7 @@ for (const actor of ['runner', 'member']) {
     await expect(
       page.getByRole('heading', { name: 'Office runs', exact: true }),
     ).toBeVisible();
+    await retireMenuItems(page);
     const itemId = await page.evaluate(async () => {
       const identity = await (await fetch('/api/auth/session')).json();
       const headers = {
@@ -29,19 +35,6 @@ for (const actor of ['runner', 'member']) {
           headers,
           body: JSON.stringify({ revision: active.revision }),
         });
-      const menus = await (await fetch('/api/office/menus')).json();
-      for (const shop of menus)
-        for (const row of shop.items) {
-          if (!row.retired && row.name.startsWith('Request test')) {
-            const { id, position, ...values } = row;
-            void position;
-            await fetch(`/api/office/menus/${shop.id}/items/${id}`, {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ ...values, retired: true }),
-            });
-          }
-        }
       const item = await (
         await fetch('/api/office/menus/coffee/items', {
           method: 'POST',
@@ -92,7 +85,7 @@ for (const actor of ['runner', 'member']) {
         exact: true,
       }),
     ).toBeVisible();
-    if (actor === 'member') {
+    if (actor !== 'runner') {
       const handoff = await page.evaluate(async () => {
         const identity = await (await fetch('/api/auth/session')).json();
         return (
@@ -133,6 +126,154 @@ for (const actor of ['runner', 'member']) {
         .getByLabel('Password', { exact: true })
         .fill('synthetic member password');
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    }
+    if (actor === 'cards') {
+      const button = (name: string) =>
+        page.getByRole('button', { name, exact: true });
+      await administratorPage
+        .getByRole('link', { name: 'Choose items', exact: true })
+        .click();
+      await administratorPage
+        .getByRole('button', { name: 'Add Request test pastry' })
+        .click();
+      await expect(
+        administratorPage.getByText('Sent', { exact: true }),
+      ).toBeVisible();
+      await administratorPage
+        .getByRole('link', { name: 'Office runs', exact: true })
+        .last()
+        .click();
+      await page
+        .getByRole('link', { name: 'Choose items', exact: true })
+        .click();
+      for (const action of [
+        'Add Request test coffee Specialty',
+        'Request test coffee Blend',
+        'Add Request test coffee Blend',
+        'Add Request test pastry',
+      ]) {
+        await button(action).click();
+      }
+      await expect(page.getByText('Saving', { exact: true })).toBeVisible();
+      await expect(page.getByText('Estimated total: 450.00 RSD')).toBeVisible();
+      await page
+        .getByRole('link', { name: 'Office runs', exact: true })
+        .last()
+        .click();
+      await expect(
+        page.getByRole('region', { name: 'Shopping list' }),
+      ).toHaveCount(0);
+      await page.getByRole('link', { name: 'Edit request' }).click();
+      await expect(
+        page.getByLabel('Request test coffee Specialty quantity'),
+      ).toHaveText('1');
+      await expect(page.getByLabel('Request test pastry quantity')).toHaveText(
+        '1',
+      );
+      await expect(page.getByText('Estimated total: 450.00 RSD')).toBeVisible();
+      await button('Add Request test coffee Specialty').click();
+      await expect(page.getByText('Sent', { exact: true })).toBeVisible();
+      await administratorPage.reload();
+      const list = administratorPage.getByRole('region', {
+        name: 'Shopping list',
+      });
+      for (const label of [
+        '2 × Request test coffee · specialty',
+        '1 × Request test coffee · blend',
+        '2 × Request test pastry',
+      ])
+        await expect(list.getByText(label, { exact: true })).toBeVisible();
+      await button('Add Request test pastry').click();
+      await expect(page.getByText('Sent', { exact: true })).toBeVisible();
+      await administratorPage.reload();
+      await expect(
+        list.getByText('3 × Request test pastry', { exact: true }),
+      ).toBeVisible();
+      await button('Undo adding Request test pastry').click();
+      await expect(page.getByText('Sent', { exact: true })).toBeVisible();
+      await expect(page.getByLabel('Request test pastry quantity')).toHaveText(
+        '1',
+      );
+      await administratorPage.reload();
+      await expect(
+        list.getByText('2 × Request test pastry', { exact: true }),
+      ).toBeVisible();
+      const runId = page.url().match(/\/runs\/([^/]+)\//)![1];
+      const original = await page.evaluate(async (id) => {
+        const own = await (
+          await fetch(`/api/office/runs/${id}/request`)
+        ).json();
+        return { id: own.id as string, revision: own.revision as number };
+      }, runId);
+      for (const action of [
+        'Remove Request test coffee Specialty',
+        'Remove Request test coffee Specialty',
+        'Request test coffee Blend',
+        'Remove Request test coffee Blend',
+        'Remove Request test pastry',
+      ])
+        await button(action).click();
+      await expect(
+        page.getByText('Request withdrawn', { exact: true }),
+      ).toBeVisible();
+      await administratorPage.reload();
+      await expect(
+        list.getByText('1 × Request test pastry', { exact: true }),
+      ).toBeVisible();
+      await expect(list.getByText(/Request test coffee/)).toHaveCount(0);
+      await button('Undo removing Request test pastry').click();
+      await expect(page.getByText('Sent', { exact: true })).toBeVisible();
+      await administratorPage.reload();
+      await expect(
+        list.getByText('2 × Request test pastry', { exact: true }),
+      ).toBeVisible();
+      const replaced = await page.evaluate(
+        async ({ id, old }) => {
+          const identity = await (await fetch('/api/auth/session')).json();
+          const response = await fetch(
+            `/api/office/runs/${id}/request/${old.id}`,
+            {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': identity.csrf_token,
+              },
+              body: JSON.stringify({ revision: old.revision, lines: [] }),
+            },
+          );
+          const own = await (
+            await fetch(`/api/office/runs/${id}/request`)
+          ).json();
+          return {
+            ok: response.ok,
+            id: own.id as string,
+            lines: own.lines.length,
+          };
+        },
+        { id: runId, old: original },
+      );
+      expect(replaced.ok).toBe(false);
+      expect(replaced.id).not.toBe(original.id);
+      expect(replaced.lines).toBe(1);
+      await button('Remove Request test pastry').click();
+      await expect(
+        page.getByText('Request withdrawn', { exact: true }),
+      ).toBeVisible();
+      await administratorPage.reload();
+      await expect(
+        list.getByText('1 × Request test pastry', { exact: true }),
+      ).toBeVisible();
+      await administratorPage
+        .getByRole('link', { name: 'Edit request', exact: true })
+        .click();
+      await administratorPage
+        .getByRole('button', { name: 'Remove Request test pastry' })
+        .click();
+      await expect(
+        administratorPage.getByText('Request withdrawn', { exact: true }),
+      ).toBeVisible();
+      await administratorPage.close();
+      return;
     }
     await page.getByRole('link', { name: 'Choose items', exact: true }).click();
     await expect(page).toHaveURL(/\/runs\/[^/]+\/request$/);
@@ -351,9 +492,126 @@ for (const actor of ['runner', 'member']) {
   });
 }
 
-test('a retained choose-items draft is explained before editing a request submitted elsewhere', async ({
+legacyTest(
+  'a retained choose-items draft is explained before editing a request submitted elsewhere',
+  async ({ page }) => {
+    await page.goto('/');
+    await page
+      .getByLabel('Email', { exact: true })
+      .fill('colleague@example.com');
+    await page
+      .getByLabel('Password', { exact: true })
+      .fill('synthetic password only');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Office runs', exact: true }),
+    ).toBeVisible();
+    const fixture = await page.evaluate(async () => {
+      const identity = await (await fetch('/api/auth/session')).json();
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': identity.csrf_token,
+      };
+      const active = await (await fetch('/api/office/runs/active')).json();
+      if (active)
+        await fetch(`/api/office/runs/${active.id}/cancel`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ revision: active.revision }),
+        });
+      const item = await (
+        await fetch('/api/office/menus/bakery/items', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            name: `Retained pastry ${Date.now()}`,
+            kind: 'other',
+            price: '100',
+          }),
+        })
+      ).json();
+      const run = await (
+        await fetch('/api/office/runs', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ duration_minutes: 15 }),
+        })
+      ).json();
+      return { item, run };
+    });
+    try {
+      await page.reload();
+      await page
+        .getByRole('link', { name: 'Choose items', exact: true })
+        .click();
+      await page
+        .getByRole('combobox', { name: 'Item', exact: true })
+        .selectOption({ label: fixture.item.name });
+      await page.getByLabel('Note', { exact: true }).fill('My retained draft');
+      await page.getByRole('button', { name: 'Add line', exact: true }).click();
+      await page.evaluate(async ({ item, run }) => {
+        const identity = await (await fetch('/api/auth/session')).json();
+        const response = await fetch(`/api/office/runs/${run.id}/request`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': identity.csrf_token,
+          },
+          body: JSON.stringify({
+            lines: [{ item_id: item.id, quantity: 2, note: 'Saved elsewhere' }],
+          }),
+        });
+        if (!response.ok)
+          throw new Error('Unable to submit the competing request');
+      }, fixture);
+      await page
+        .getByRole('link', { name: 'Office runs', exact: true })
+        .last()
+        .click();
+      await page
+        .getByRole('link', { name: 'Edit request', exact: true })
+        .click();
+      await expect(
+        page.getByText('My retained draft', { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(/Your unsaved draft is preserved/),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('region', { name: 'Latest saved request' }),
+      ).toContainText('Saved elsewhere');
+      await expect(
+        page.getByRole('button', { name: 'Save changes' }),
+      ).toHaveCount(0);
+      await page.getByRole('button', { name: 'Discard draft' }).click();
+      await page
+        .getByRole('link', { name: 'Edit request', exact: true })
+        .click();
+      await expect(page.getByLabel('Note for line 1')).toHaveValue(
+        'Saved elsewhere',
+      );
+    } finally {
+      await page.evaluate(async () => {
+        const identity = await (await fetch('/api/auth/session')).json();
+        const run = await (await fetch('/api/office/runs/active')).json();
+        if (run)
+          await fetch(`/api/office/runs/${run.id}/cancel`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': identity.csrf_token,
+            },
+            body: JSON.stringify({ revision: run.revision }),
+          });
+      });
+    }
+  },
+);
+
+test('a stale card edit in one tab recovers without overwriting the other tab or duplicating the contribution', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   await page.goto('/');
   await page.getByLabel('Email', { exact: true }).fill('colleague@example.com');
   await page
@@ -363,7 +621,93 @@ test('a retained choose-items draft is explained before editing a request submit
   await expect(
     page.getByRole('heading', { name: 'Office runs', exact: true }),
   ).toBeVisible();
-  const fixture = await page.evaluate(async () => {
+  await retireMenuItems(page);
+  const stamp = Date.now();
+  const coffee = `Recovery coffee ${stamp}`;
+  const pastry = `Recovery pastry ${stamp}`;
+  await page.evaluate(
+    async ([coffeeName, pastryName]) => {
+      const identity = await (await fetch('/api/auth/session')).json();
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': identity.csrf_token,
+      };
+      const active = await (await fetch('/api/office/runs/active')).json();
+      if (active)
+        await fetch(`/api/office/runs/${active.id}/cancel`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ revision: active.revision }),
+        });
+      await fetch('/api/office/menus/coffee/items', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: coffeeName,
+          kind: 'coffee',
+          blend_price: '120',
+          specialty_price: '180',
+        }),
+      });
+      await fetch('/api/office/menus/bakery/items', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: pastryName, kind: 'other', price: '150' }),
+      });
+      await fetch('/api/office/runs', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ duration_minutes: 15 }),
+      });
+    },
+    [coffee, pastry],
+  );
+  const second = await page.context().newPage();
+  await page.reload();
+  await page.getByRole('link', { name: 'Choose items', exact: true }).click();
+  await page.getByRole('button', { name: `Add ${coffee} Specialty` }).click();
+  await expect(page.getByText('Sent', { exact: true })).toBeVisible();
+
+  await second.goto('/');
+  await second.getByRole('link', { name: 'Edit request', exact: true }).click();
+  await second.getByRole('button', { name: `Add ${pastry}` }).click();
+  await expect(second.getByText('Sent', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: `Add ${coffee} Specialty` }).click();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('Some changes were not saved');
+  await expect(alert).toContainText('you wanted 2, confirmed 1');
+  await expect(page.getByLabel(`${pastry} quantity`)).toHaveText('1');
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByText('Sent', { exact: true })).toBeVisible();
+  await expect(page.getByLabel(`${coffee} Specialty quantity`)).toHaveText('2');
+
+  await page
+    .getByRole('link', { name: 'Office runs', exact: true })
+    .last()
+    .click();
+  const list = page.getByRole('region', { name: 'Shopping list' });
+  await expect(
+    list.getByText(`2 × ${coffee} · specialty`, { exact: true }),
+  ).toBeVisible();
+  await expect(list.getByText(`1 × ${pastry}`, { exact: true })).toBeVisible();
+  await second.close();
+});
+
+test('a run announced after rollout uses the card grid while the same run still reads as legacy where marked', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.goto('/');
+  await page.getByLabel('Email', { exact: true }).fill('colleague@example.com');
+  await page
+    .getByLabel('Password', { exact: true })
+    .fill('synthetic password only');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Office runs', exact: true }),
+  ).toBeVisible();
+  await page.evaluate(async () => {
     const identity = await (await fetch('/api/auth/session')).json();
     const headers = {
       'Content-Type': 'application/json',
@@ -376,84 +720,24 @@ test('a retained choose-items draft is explained before editing a request submit
         headers,
         body: JSON.stringify({ revision: active.revision }),
       });
-    const item = await (
-      await fetch('/api/office/menus/bakery/items', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          name: `Retained pastry ${Date.now()}`,
-          kind: 'other',
-          price: '100',
-        }),
-      })
-    ).json();
-    const run = await (
-      await fetch('/api/office/runs', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ duration_minutes: 15 }),
-      })
-    ).json();
-    return { item, run };
-  });
-  try {
-    await page.reload();
-    await page.getByRole('link', { name: 'Choose items', exact: true }).click();
-    await page
-      .getByRole('combobox', { name: 'Item', exact: true })
-      .selectOption({ label: fixture.item.name });
-    await page.getByLabel('Note', { exact: true }).fill('My retained draft');
-    await page.getByRole('button', { name: 'Add line', exact: true }).click();
-    await page.evaluate(async ({ item, run }) => {
-      const identity = await (await fetch('/api/auth/session')).json();
-      const response = await fetch(`/api/office/runs/${run.id}/request`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': identity.csrf_token,
-        },
-        body: JSON.stringify({
-          lines: [{ item_id: item.id, quantity: 2, note: 'Saved elsewhere' }],
-        }),
-      });
-      if (!response.ok)
-        throw new Error('Unable to submit the competing request');
-    }, fixture);
-    await page
-      .getByRole('link', { name: 'Office runs', exact: true })
-      .last()
-      .click();
-    await page.getByRole('link', { name: 'Edit request', exact: true }).click();
-    await expect(
-      page.getByText('My retained draft', { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByText(/Your unsaved draft is preserved/),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('region', { name: 'Latest saved request' }),
-    ).toContainText('Saved elsewhere');
-    await expect(
-      page.getByRole('button', { name: 'Save changes' }),
-    ).toHaveCount(0);
-    await page.getByRole('button', { name: 'Discard draft' }).click();
-    await page.getByRole('link', { name: 'Edit request', exact: true }).click();
-    await expect(page.getByLabel('Note for line 1')).toHaveValue(
-      'Saved elsewhere',
-    );
-  } finally {
-    await page.evaluate(async () => {
-      const identity = await (await fetch('/api/auth/session')).json();
-      const run = await (await fetch('/api/office/runs/active')).json();
-      if (run)
-        await fetch(`/api/office/runs/${run.id}/cancel`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': identity.csrf_token,
-          },
-          body: JSON.stringify({ revision: run.revision }),
-        });
+    await fetch('/api/office/runs', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ duration_minutes: 15 }),
     });
-  }
+  });
+  await page.reload();
+  await page.getByRole('link', { name: 'Choose items', exact: true }).click();
+  await expect(page.getByRole('article').first()).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Submit request' }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel(/Note for line/)).toHaveCount(0);
+
+  await presentAsLegacyRun(page.context());
+  await page.reload();
+  await expect(
+    page.getByRole('button', { name: 'Submit request' }),
+  ).toBeVisible();
+  await expect(page.getByRole('article')).toHaveCount(0);
 });

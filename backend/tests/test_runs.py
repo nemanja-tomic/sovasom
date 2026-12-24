@@ -3,7 +3,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from office.runs.models import Run, RunCloseJob
 from office.runs.routes import generated_title
@@ -289,3 +289,61 @@ def test_title_uses_belgrade_time_period_boundaries():
         "Operation: Moonlit Muffin",
         "The Night Owl Nibble Run",
     }
+
+
+def test_rollout_keeps_existing_runs_on_legacy_rules_and_the_next_run_uses_cards(database_server):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+
+    create, drop = database_server
+    name, url = create()
+    migrations = Config("alembic.ini")
+    migrations.attributes["database_url"] = url
+    try:
+        command.upgrade(migrations, "0013")
+        engine = create_engine(url)
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO runs (id, title, status, created_at, closes_at,"
+                    " duration_minutes) VALUES"
+                    " ('00000000-0000-4000-8000-000000000001', 'In progress', 'accepting',"
+                    " '2026-11-23T08:50:00+00', '2026-11-23T09:20:00+00', 30),"
+                    " ('00000000-0000-4000-8000-000000000002', 'Past', 'collected',"
+                    " '2026-11-20T08:50:00+00', '2026-11-20T09:20:00+00', 30)"
+                )
+            )
+        command.upgrade(migrations, "head")
+        with Session(engine) as db:
+            flags = dict(db.execute(text("SELECT title, request_cards FROM runs")).all())
+            assert flags == {"In progress": False, "Past": False}
+            db.execute(text("UPDATE runs SET status = 'collected' WHERE title = 'In progress'"))
+            db.add(
+                Run(
+                    title="Next announced run",
+                    created_at=datetime(2026, 11, 23, 10, 0, tzinfo=UTC),
+                    closes_at=datetime(2026, 11, 23, 10, 30, tzinfo=UTC),
+                    duration_minutes=30,
+                    request_cards=True,
+                )
+            )
+            db.commit()
+            assert db.scalar(select(Run.request_cards).where(Run.title == "Next announced run"))
+            assert db.scalar(select(Run.request_cards).where(Run.title == "In progress")) is False
+        engine.dispose()
+    finally:
+        drop(name)
+
+def test_new_runs_use_request_cards_and_the_flag_survives_reads(office):
+    client, now, sessions = office
+    assert sign_in(client).status_code == 200
+    headers = {"Origin": "https://testserver", "X-CSRF-Token": csrf(client)}
+    run = client.post("/api/office/runs", headers=headers, json={"duration_minutes": 15}).json()
+    assert run["request_cards"] is True
+    now[0] += timedelta(minutes=1)
+    current = client.get("/api/office/runs/active").json()
+    assert current["request_cards"] is True
+    with sessions() as db:
+        assert db.get(Run, run["id"]).request_cards is True
