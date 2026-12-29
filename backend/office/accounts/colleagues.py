@@ -7,17 +7,26 @@ from datetime import datetime
 from typing import Annotated
 
 from email_validator import EmailNotValidError, validate_email
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from office import constants
 from office.accounts.credentials import lock_account, revoke_sessions, temporary_credentials
+from office.accounts.errors import (
+    ActiveMembershipNotFound,
+    AdministratorRequired,
+    ColleagueNotFound,
+    DeletionNotConfirmed,
+    EmailTaken,
+    LastAdministrator,
+)
 from office.accounts.models import Account, Grant, Membership
-from office.accounts.profiles import account_profile
-from office.accounts.routes import database, locked_office_member, passwords
+from office.accounts.profiles import DisplayNameValue, account_profile
+from office.accounts.routes import locked_office_member, passwords
+from office.database import constraint_errors
+from office.dependencies import Db
 from office.requests.models import RequestLine, SubmittedRequest, withdraw_request
 from office.runs.lifecycle import cancel_active_run, close_due_runs
 from office.runs.models import Run
@@ -28,10 +37,10 @@ membership_router = APIRouter(prefix="/api/office/membership")
 
 def administrator(
     account: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     if not db.get(Grant, (account.id, "administrator")):
-        raise HTTPException(403, "Only office administrators can manage colleagues.")
+        raise AdministratorRequired
     return account
 
 
@@ -44,7 +53,7 @@ class NewColleague(BaseModel):
     is_administrator: bool = False
     is_menu_maintainer: bool = False
     email: str = Field(max_length=320)
-    display_name: str = Field(min_length=1, max_length=100)
+    display_name: DisplayNameValue
 
     @field_validator("email")
     @classmethod
@@ -53,13 +62,6 @@ class NewColleague(BaseModel):
             return validate_email(value.strip(), check_deliverability=False).normalized.casefold()
         except EmailNotValidError:
             raise ValueError("Enter a valid email.") from None
-
-    @field_validator("display_name")
-    @classmethod
-    def valid_name(cls, value):
-        if not value.strip():
-            raise ValueError("Enter a display name.")
-        return value.strip()
 
 
 def assign_permissions(account_id, permissions, db):
@@ -75,9 +77,7 @@ def assign_permissions(account_id, permissions, db):
 
 
 @router.get("")
-def colleagues(
-    actor: Annotated[Account, Depends(administrator)], db: Annotated[Session, Depends(database)]
-):
+def colleagues(actor: Annotated[Account, Depends(administrator)], db: Db):
     accounts = db.execute(
         select(Account, Membership)
         .join(Membership)
@@ -95,7 +95,7 @@ def create_colleague(
     values: NewColleague,
     request: Request,
     actor: Annotated[Account, Depends(administrator)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     temporary = secrets.token_urlsafe(24)
     expires = request.app.state.now() + constants.TEMPORARY_PASSWORD_LIFETIME
@@ -106,15 +106,12 @@ def create_colleague(
         temporary_password_expires_at=expires,
     )
     db.add(account)
-    try:
+    with constraint_errors({"accounts_email_key": EmailTaken}):
         db.flush()
-        db.add(Membership(account_id=account.id))
-        db.flush()
-        assign_permissions(account.id, values, db)
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, "That email is already in use.") from None
+    db.add(Membership(account_id=account.id))
+    db.flush()
+    assign_permissions(account.id, values, db)
+    db.flush()
     return {
         "colleague": account_profile(account, db),
         "temporary_password": temporary,
@@ -127,16 +124,15 @@ def permissions(
     account_id: uuid.UUID,
     values: Permissions,
     actor: Annotated[Account, Depends(administrator)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     account = db.get(Account, account_id)
     membership = db.get(Membership, account_id)
     if not account or not membership or not membership.active:
-        raise HTTPException(404, "Colleague not found.")
+        raise ColleagueNotFound
     if values.is_administrator is False:
         protect_last_administrator(db, account_id)
     assign_permissions(account_id, values, db)
-    db.commit()
     return account_profile(account, db)
 
 
@@ -151,7 +147,7 @@ def protect_last_administrator(db, account_id):
             )
         )
         if len(administrators) <= 1:
-            raise HTTPException(409, "Keep at least one office administrator.")
+            raise LastAdministrator
 
 
 def end_membership(
@@ -162,7 +158,7 @@ def end_membership(
     account = lock_account(db, account_id)
     membership = db.get(Membership, account_id)
     if not account or not account.enabled or not membership or not membership.active:
-        raise HTTPException(404, "Active office membership not found.")
+        raise ActiveMembershipNotFound
     apply_membership_removal(db, membership, clock, actor_id)
     return account
 
@@ -173,7 +169,7 @@ def apply_membership_removal(
     account_id = membership.account_id
     protect_last_administrator(db, account_id)
     now = clock()
-    close_due_runs(db, now, commit=False)
+    close_due_runs(db, now)
     run = db.scalar(select(Run).where(Run.status.in_(("accepting", "shopping"))))
     if run and run.runner_id == account_id:
         cancel_active_run(db, run, now, "The runner's office membership ended.", actor_id)
@@ -196,10 +192,9 @@ def apply_membership_removal(
 def leave(
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     end_membership(db, actor.id, request.app.state.now, actor.id)
-    db.commit()
 
 
 @router.post("/{account_id}/remove")
@@ -207,10 +202,9 @@ def remove(
     account_id: uuid.UUID,
     request: Request,
     actor: Annotated[Account, Depends(administrator)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     account = end_membership(db, account_id, request.app.state.now, actor.id)
-    db.commit()
     return account_profile(account, db) | {"membership_active": False}
 
 
@@ -224,14 +218,14 @@ def delete_account(
     values: AccountDeletion,
     request: Request,
     actor: Annotated[Account, Depends(administrator)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     if not values.request_confirmed:
-        raise HTTPException(422, "Confirm the account holder requested deletion.")
+        raise DeletionNotConfirmed
     account = lock_account(db, account_id)
     membership = db.get(Membership, account_id)
     if not account or not account.enabled or not membership:
-        raise HTTPException(404, "Colleague not found.")
+        raise ColleagueNotFound
     if membership.active:
         apply_membership_removal(db, membership, request.app.state.now, actor.id)
     db.execute(
@@ -254,25 +248,23 @@ def delete_account(
         .values(note="")
     )
     db.delete(account)
-    db.commit()
 
 
 @router.post("/{account_id}/restore")
 def restore(
     account_id: uuid.UUID,
     actor: Annotated[Account, Depends(administrator)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     account = lock_account(db, account_id)
     membership = db.get(Membership, account_id)
     if not account or not account.enabled or not membership:
-        raise HTTPException(404, "Colleague not found.")
+        raise ColleagueNotFound
     if not membership.active:
         assign_permissions(
             account_id, Permissions(is_administrator=False, is_menu_maintainer=False), db
         )
         membership.active = True
-    db.commit()
     return account_profile(account, db) | {"membership_active": True}
 
 
@@ -291,20 +283,17 @@ def reset_credentials(
     values: CredentialReset,
     request: Request,
     actor: Annotated[Account, Depends(administrator)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     account = lock_account(db, account_id)
     membership = db.get(Membership, account_id)
     if not account or not account.enabled or not membership or not membership.active:
-        raise HTTPException(404, "Colleague not found.")
+        raise ColleagueNotFound
     if values.email is not None:
         account.email = values.email
-    try:
-        temporary = temporary_credentials(db, account, request.app.state.now())
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, "That email is already in use.") from None
+        with constraint_errors({"accounts_email_key": EmailTaken}):
+            db.flush()
+    temporary = temporary_credentials(db, account, request.app.state.now())
     return {
         "colleague": account_profile(account, db),
         "temporary_password": temporary,

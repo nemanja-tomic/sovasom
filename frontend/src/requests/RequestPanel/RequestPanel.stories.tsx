@@ -192,7 +192,11 @@ export const EditConflict: Story = {
       ...meta.args.actions,
       load: async () => saved,
       edit: async () => {
-        throw new ApiError(409, 'Requests are closed for this run.');
+        throw new ApiError(
+          409,
+          'Requests are closed for this run.',
+          'requests_closed',
+        );
       },
     },
   },

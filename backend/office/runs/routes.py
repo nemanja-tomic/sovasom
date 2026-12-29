@@ -3,19 +3,34 @@ from typing import Annotated, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import and_, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from office import constants
 from office.accounts.models import Account, Grant
-from office.accounts.routes import database, locked_office_member
+from office.accounts.routes import locked_office_member
+from office.database import constraint_errors
+from office.dependencies import Db
 from office.notifications.delivery import enqueue_joined_update, enqueue_new_run
 from office.notifications.models import Delivery
+from office.requests.errors import RequestsClosed
 from office.requests.models import RequestLine, SubmittedRequest
 from office.runs.details import DELETED_COLLEAGUE, request_rows, retained_requests, shopping_list
+from office.runs.errors import (
+    HistoryCursorIncomplete,
+    HistoryPermissionRequired,
+    RequestLineNotFound,
+    RequestsStillOpen,
+    RunAlreadyActive,
+    RunChanged,
+    RunEnded,
+    RunnerOrAdministratorRequired,
+    RunnerRequired,
+    RunNotFound,
+    UnavailableQuantityTooHigh,
+)
 from office.runs.lifecycle import cancel_active_run, close_due_runs, close_requests
 from office.runs.models import Run, RunCloseJob
 
@@ -120,16 +135,13 @@ def announce(
     values: Announcement,
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     now = request.app.state.now()
-    close_due_runs(db, now, commit=False)
+    close_due_runs(db, now)
     active = db.scalar(active_runs_query())
     if active:
-        db.commit()
-        raise HTTPException(
-            409, "A colleague already announced the active run. The latest run is shown below."
-        )
+        raise RunAlreadyActive
     closes_at = now + timedelta(minutes=values.duration_minutes)
     run = Run(
         runner_id=actor.id,
@@ -141,17 +153,12 @@ def announce(
         reminders_enabled=closes_at - now > constants.CLOSING_REMINDER_LEAD,
         request_cards=True,
     )
-    try:
-        db.add(run)
+    db.add(run)
+    with constraint_errors({"uq_runs_single_active": RunAlreadyActive}):
         db.flush()
-        db.add(RunCloseJob(run_id=run.id, due_at=closes_at))
-        enqueue_new_run(db, run, now)
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            409, "A colleague already announced the active run. Refresh to see it."
-        ) from None
+    db.add(RunCloseJob(run_id=run.id, due_at=closes_at))
+    enqueue_new_run(db, run, now)
+    db.flush()
     db.refresh(run)
     return serialize_run(run, db)
 
@@ -160,9 +167,9 @@ def announce(
 def active_run(
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
-    close_due_runs(db, request.app.state.now(), commit=False)
+    close_due_runs(db, request.app.state.now())
     run = db.scalar(active_runs_query())
     result = None
     if run:
@@ -170,36 +177,25 @@ def active_run(
         shopping = runner_shopping_list(db, run, actor)
         if shopping is not None:
             result["shopping"] = shopping
-    db.commit()
     return result
 
 
 def require_run(db, request, actor, run_id, revision, *, required_status=None, allow_admin=False):
     # The membership dependency already holds the office lock shared by requests and the worker.
     now = request.app.state.now()
-    close_due_runs(db, now, commit=False)
+    close_due_runs(db, now)
     run = db.get(Run, run_id)
     if not run:
-        db.commit()
-        raise HTTPException(404, "This run could not be found.")
+        raise RunNotFound
     administrator = allow_admin and db.get(Grant, (actor.id, "administrator")) is not None
     if actor.id != run.runner_id and not administrator:
-        db.commit()
-        permission = "the runner or an office administrator" if allow_admin else "the runner"
-        raise HTTPException(403, f"Only {permission} can take this action.")
+        raise RunnerOrAdministratorRequired if allow_admin else RunnerRequired
     if run.status in {"cancelled", "collected"}:
-        db.commit()
-        raise HTTPException(409, "This run has already ended. Refresh to see the latest state.")
+        raise RunEnded
     if run.revision != revision:
-        db.commit()
-        raise HTTPException(409, "This run changed. Review the latest state and try again.")
+        raise RunChanged
     if required_status and run.status != required_status:
-        db.commit()
-        messages = {
-            "accepting": "Requests are closed for this run.",
-            "shopping": "Close requests before marking the run collected.",
-        }
-        raise HTTPException(409, messages[required_status])
+        raise RequestsClosed if required_status == "accepting" else RequestsStillOpen
     return run, now
 
 
@@ -213,7 +209,7 @@ def change_deadline(
     values: DeadlineChange,
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     run, now = require_run(db, request, actor, run_id, values.revision, required_status="accepting")
     run.reminders_enabled = True
@@ -233,7 +229,6 @@ def change_deadline(
         delivery.due_at = max(now, run.closes_at - constants.CLOSING_REMINDER_LEAD)
         delivery.expires_at = run.closes_at
     enqueue_joined_update(db, run, now, "deadline", actor.id)
-    db.commit()
     return serialize_run(run, db)
 
 
@@ -243,7 +238,7 @@ def close_run(
     values: RunRevision,
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     run, now = require_run(db, request, actor, run_id, values.revision, required_status="accepting")
     run.closes_at = now
@@ -251,7 +246,6 @@ def close_run(
     close_job(db, run.id).completed_at = now
     if run.status == "shopping":
         enqueue_joined_update(db, run, now, "closed", actor.id)
-    db.commit()
     return serialize_run(run, db)
 
 
@@ -261,14 +255,13 @@ def collect_run(
     values: RunRevision,
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     run, now = require_run(db, request, actor, run_id, values.revision, required_status="shopping")
     run.status = "collected"
     run.ended_at = now
     run.revision += 1
     enqueue_joined_update(db, run, now, "collected", actor.id)
-    db.commit()
     return serialize_run(run, db)
 
 
@@ -280,7 +273,7 @@ def record_unavailable_quantity(
     values: UnavailableOutcome,
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     run, _ = require_run(db, request, actor, run_id, values.revision, required_status="shopping")
     line = db.scalar(
@@ -293,14 +286,11 @@ def record_unavailable_quantity(
         )
     )
     if not line:
-        db.commit()
-        raise HTTPException(404, "This request line could not be found.")
+        raise RequestLineNotFound
     if values.quantity > line.quantity:
-        db.commit()
-        raise HTTPException(422, "Unavailable quantity cannot exceed the requested quantity.")
+        raise UnavailableQuantityTooHigh
     line.unavailable_quantity = values.quantity
     run.revision += 1
-    db.commit()
     result = serialize_run(run, db)
     result["shopping"] = runner_shopping_list(db, run, actor)
     return result
@@ -312,25 +302,24 @@ def cancel_run(
     values: Cancellation,
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     run, now = require_run(db, request, actor, run_id, values.revision, allow_admin=True)
     cancel_active_run(db, run, now, values.reason, actor.id)
-    db.commit()
     return serialize_run(run, db)
 
 
 @router.get("/history")
 def history(
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
     before_ended_at: Annotated[datetime | None, Query()] = None,
     before_id: Annotated[UUID | None, Query()] = None,
 ):
     if db.get(Grant, (actor.id, "administrator")) is None:
-        raise HTTPException(403, "Only office administrators can browse run history.")
+        raise HistoryPermissionRequired
     if (before_ended_at is None) != (before_id is None):
-        raise HTTPException(422, "Both history cursor fields are required.")
+        raise HistoryCursorIncomplete
     query = select(Run).where(Run.status.in_(["collected", "cancelled"]), Run.ended_at.is_not(None))
     if before_ended_at is not None and before_id is not None:
         query = query.where(
@@ -355,13 +344,12 @@ def run_detail(
     run_id: UUID,
     request: Request,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
-    close_due_runs(db, request.app.state.now(), commit=False)
+    close_due_runs(db, request.app.state.now())
     run = db.get(Run, run_id)
     if not run:
-        db.commit()
-        raise HTTPException(404, "This run could not be found.")
+        raise RunNotFound
     terminal = run.status in {"collected", "cancelled"}
     administrator = db.get(Grant, (actor.id, "administrator")) is not None
     rows = (
@@ -376,5 +364,4 @@ def run_detail(
         else (None if terminal else runner_shopping_list(db, run, actor)),
         "requests": retained_requests(rows) if terminal else None,
     }
-    db.commit()
     return detail

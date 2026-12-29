@@ -325,6 +325,31 @@ export const ShoppingUnavailableDraft: Story = {
     await userEvent.type(quantity, '1');
   },
 };
+export const ShoppingUnavailableRejected: Story = {
+  args: {
+    actions: {
+      ...actions,
+      load: async () => shopping,
+      setUnavailable: async () => {
+        throw new ApiError(
+          422,
+          'Unavailable quantity cannot exceed the requested quantity.',
+          'unavailable_quantity_too_high',
+        );
+      },
+    },
+  },
+  play: async (context) => {
+    await ShoppingUnavailableDraft.play?.(context);
+    const { canvas, userEvent } = context;
+    await userEvent.click(
+      canvas.getByRole('button', {
+        name: 'Save unavailable quantity for Espresso requested by Sample colleague',
+      }),
+    );
+    await canvas.findByRole('alert');
+  },
+};
 export const ShoppingCollectionPending: Story = {
   args: {
     actions: {
@@ -349,6 +374,7 @@ export const ShoppingCollectionRejected: Story = {
         throw new ApiError(
           409,
           'This run changed. Review the current list and try again.',
+          'run_changed',
         );
       },
     },
@@ -431,7 +457,11 @@ export const AnnouncementConflict: Story = {
         load={async () => (active ? run : null)}
         announce={async () => {
           active = true;
-          throw new ApiError(409, 'Another run is active.');
+          throw new ApiError(
+            409,
+            'Another run is active.',
+            'run_already_active',
+          );
         }}
       />
     );
@@ -525,6 +555,7 @@ export const StaleAction: Story = {
             throw new ApiError(
               409,
               'This run changed. Review the latest state and try again.',
+              'run_changed',
             );
           },
         }}

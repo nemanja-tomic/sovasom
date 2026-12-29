@@ -4,7 +4,7 @@ from threading import Barrier
 from uuid import UUID
 
 import pytest
-from conftest import sign_in
+from conftest import headers_for, sign_in
 from fastapi.testclient import TestClient
 from test_requests import prepare
 
@@ -57,40 +57,6 @@ def test_deadline_moves_from_now_and_stale_updates_do_not_reopen_requests(office
     )
     assert expired.status_code == 409
     assert client.get("/api/office/runs/active").json()["status"] == "shopping"
-
-
-def headers_for(client):
-    return {
-        "Origin": "https://testserver",
-        "X-CSRF-Token": client.cookies.get("__Host-office_csrf"),
-    }
-
-
-@pytest.fixture
-def colleague(office):
-    admin, _, _ = office
-    with TestClient(admin.app, base_url="https://testserver") as member:
-        assert sign_in(admin).status_code == 200
-        created = admin.post(
-            "/api/office/colleagues",
-            headers=headers_for(admin),
-            json={"email": "member@example.com", "display_name": "Sample member"},
-        )
-        assert created.status_code == 201
-        assert (
-            sign_in(member, created.json()["temporary_password"], "member@example.com").status_code
-            == 200
-        )
-        assert (
-            member.post(
-                "/api/auth/setup-password",
-                headers=headers_for(member),
-                json={"password": "synthetic member password"},
-            ).status_code
-            == 204
-        )
-        assert sign_in(member, "synthetic member password", "member@example.com").status_code == 200
-        yield member
 
 
 def test_runner_shopping_groups_and_terminal_details_preserve_requests(office, colleague):

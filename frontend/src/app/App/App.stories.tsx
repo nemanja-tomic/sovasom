@@ -15,7 +15,10 @@ export const SignedOut: StoryObj<typeof App> = {
   beforeEach: () => {
     const original = globalThis.fetch;
     globalThis.fetch = async () =>
-      Response.json({ detail: 'Please sign in again.' }, { status: 401 });
+      Response.json(
+        { detail: 'Please sign in again.', code: 'sign_in_required' },
+        { status: 401 },
+      );
     return () => {
       globalThis.fetch = original;
     };
@@ -75,7 +78,13 @@ export const Home: StoryObj<typeof App> = {
 export const AccessLost: StoryObj<typeof App> = {
   beforeEach: () =>
     stubFetch(async () =>
-      Response.json({ detail: 'Office access unavailable' }, { status: 403 }),
+      Response.json(
+        {
+          detail: 'Office access unavailable',
+          code: 'office_access_unavailable',
+        },
+        { status: 403 },
+      ),
     ),
 };
 export const ConnectionError: StoryObj<typeof App> = {
@@ -92,6 +101,7 @@ export const ExpiredCredential: StoryObj<typeof App> = {
         {
           detail:
             'Temporary password expired. Ask an office administrator for help.',
+          code: 'temporary_password_expired',
         },
         { status: 403 },
       ),

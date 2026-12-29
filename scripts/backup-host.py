@@ -121,7 +121,6 @@ def main():
                 print(
                     "Archive restored into a fresh isolated database. Verify application sign-in."
                 )
-        return 0
     except OSError, ValueError, subprocess.CalledProcessError:
         print(
             "Host backup/recovery failed; check database, archive and key access. "
@@ -129,6 +128,8 @@ def main():
             file=sys.stderr,
         )
         return 1
+    else:
+        return 0
 
 
 if __name__ == "__main__":

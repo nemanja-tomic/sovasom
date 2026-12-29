@@ -213,7 +213,11 @@ it('shows the latest saved request and locks controls after a closing conflict',
         ...editingActions,
         load,
         edit: async () => {
-          throw new ApiError(409, 'Requests are closed for this run.');
+          throw new ApiError(
+            409,
+            'Requests are closed for this run.',
+            'requests_closed',
+          );
         },
       }}
     />,
@@ -227,6 +231,58 @@ it('shows the latest saved request and locks controls after a closing conflict',
   expect(screen.getByRole('alert')).toHaveTextContent('Requests are closed');
   expect(screen.queryByRole('button', { name: 'Edit request' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Withdraw request' })).toBeNull();
+});
+
+it('locks on the closed code whatever the sentence says', async () => {
+  const onConflict = vi.fn();
+  render(
+    <RequestPanel
+      mode="edit"
+      locked={false}
+      onConflict={onConflict}
+      actions={{
+        ...editingActions,
+        edit: async () => {
+          throw new ApiError(409, 'Too late for this one.', 'requests_closed');
+        },
+      }}
+    />,
+  );
+  const user = userEvent.setup();
+  await screen.findByLabelText('Quantity for line 1');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Too late for this one.',
+  );
+  expect(screen.getByText('Requests are closed for this run.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  expect(onConflict).toHaveBeenCalledWith('Too late for this one.');
+});
+
+it('stays editable when a conflict has another code', async () => {
+  render(
+    <RequestPanel
+      mode="edit"
+      locked={false}
+      actions={{
+        ...editingActions,
+        edit: async () => {
+          throw new ApiError(
+            409,
+            'Requests are closed for this run.',
+            'item_unavailable',
+          );
+        },
+      }}
+    />,
+  );
+  const user = userEvent.setup();
+  await screen.findByLabelText('Quantity for line 1');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await screen.findByRole('alert');
+  expect(
+    await screen.findByRole('button', { name: 'Save changes' }),
+  ).toBeEnabled();
 });
 
 it('shows entry links without a request form on the overview', async () => {

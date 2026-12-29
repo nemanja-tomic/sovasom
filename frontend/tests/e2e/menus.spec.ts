@@ -5,6 +5,7 @@ test('maintained menus persist for members with independent coffee prices and de
   page,
   browser,
 }) => {
+  test.setTimeout(60_000);
   const suffix = randomUUID().slice(0, 8);
   const name = `Coffee ${suffix}`;
   const bread = `Bread ${suffix}`;

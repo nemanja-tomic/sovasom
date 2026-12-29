@@ -48,7 +48,11 @@ test('retains eligible choices across navigation and clears explicit discard', a
 
 test('validates custom minutes and keeps choices after a competing announcement', async () => {
   const announce = vi.fn(async () => {
-    throw new ApiError(409, 'Another run is active.');
+    throw new ApiError(
+      409,
+      'A colleague already announced the active run. The latest run is shown below.',
+      'run_already_active',
+    );
   });
   const load = vi
     .fn()
@@ -65,7 +69,7 @@ test('validates custom minutes and keeps choices after a competing announcement'
     screen.getByRole('button', { name: 'Announce a 23-minute run' }),
   );
   expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Another run is active.',
+    'A colleague already announced the active run.',
   );
   expect(
     await screen.findByRole('link', { name: 'View the active run' }),

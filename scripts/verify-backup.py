@@ -33,11 +33,12 @@ def wait_for_database(url, attempts=30, sleep=time.sleep):
             try:
                 with engine.connect() as connection:
                     connection.execute(text("SELECT 1"))
-                return
             except OperationalError:
                 if attempt == attempts - 1:
                     raise RuntimeError("Disposable PostgreSQL port is unreachable") from None
                 sleep(1)
+            else:
+                return
     finally:
         engine.dispose()
 

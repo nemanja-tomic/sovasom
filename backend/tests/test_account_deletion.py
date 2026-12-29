@@ -162,15 +162,14 @@ def test_history_read_rechecks_session_after_concurrent_deletion(office):
     from typing import Annotated
 
     from fastapi import Depends, Request
-    from sqlalchemy.orm import Session
 
     from office.accounts.models import LoginSession
     from office.accounts.routes import (
         authenticated_member,
         current_session,
-        database,
         office_member,
     )
+    from office.dependencies import Db
 
     admin, _, _ = office
     token = sign_in(admin).json()["csrf_token"]
@@ -180,7 +179,7 @@ def test_history_read_rechecks_session_after_concurrent_deletion(office):
     def pause_history(
         request: Request,
         session: Annotated[LoginSession, Depends(current_session)],
-        db: Annotated[Session, Depends(database)],
+        db: Db,
     ):
         account = office_member(authenticated_member(request, session, db))
         if request.url.path == "/api/office/runs/history":

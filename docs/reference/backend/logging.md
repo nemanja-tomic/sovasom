@@ -106,9 +106,10 @@ email addresses. A request that never reached a route gets `<unmatched>`. That c
 When a request raises an exception that nothing else handles, the middleware does three things:
 
 - It logs one `unhandled exception` line with the traceback and the request ID.
-- It returns status 500 with `{"detail": "Could not reach the office. Try again."}`, plus
+- It returns status 500 with
+  `{"detail": "Could not reach the office. Try again.", "code": "server_error"}`, plus
   `X-Request-ID` and `Cache-Control: no-store`. The frontend already showed this text for a failed
-  request.
+  request. The [errors reference](errors.md) covers the body.
 - It does not re-raise the exception, so Starlette and uvicorn do not log it a second time.
 
 If the response had already started, the middleware only logs. Because the exception is not

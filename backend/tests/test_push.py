@@ -1,4 +1,4 @@
-from conftest import sign_in
+from conftest import assert_rejected, sign_in
 
 
 def test_notification_categories_are_account_wide_and_session_owned(office):
@@ -26,6 +26,18 @@ def test_notification_categories_are_account_wide_and_session_owned(office):
     )
     assert response.status_code == 200
     assert client.get("/api/notifications").json()["preferences"]["new_runs"] is False
+
+
+def test_registering_a_device_needs_configured_notifications(office):
+    client, _, _ = office
+    client.app.state.settings.vapid_public_key = ""
+    assert sign_in(client).status_code == 200
+    assert_rejected(
+        post(client, "/api/notifications/device", device(), method="put"),
+        503,
+        "notifications_not_configured",
+        "Notifications are not configured yet.",
+    )
 
 
 def post(client, path, values=None, method="post"):
@@ -94,7 +106,12 @@ def test_new_run_delivery_privacy_and_runner_exclusion(office):
 
     runner, _recipient, now, sessions = subscribed_office(office)
     # An endpoint cannot be reassigned to another session/account.
-    assert post(runner, "/api/notifications/device", device(), method="put").status_code == 409
+    assert_rejected(
+        post(runner, "/api/notifications/device", device(), method="put"),
+        409,
+        "subscription_in_use",
+        "This subscription belongs to another sign-in. Disable it first.",
+    )
     runner_device = device()
     runner_device["endpoint"] += "-runner"
     assert post(runner, "/api/notifications/device", runner_device, method="put").status_code == 204

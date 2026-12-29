@@ -16,6 +16,12 @@ KEYS = ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY", "SONAR_TOKEN")
 PLACEHOLDERS = {"your-github-token", "your-postman-key", "your-sonar-token"}
 
 
+def read_tokens(config: Path) -> dict[str, str]:
+    if not config.is_file():
+        raise ValueError("Copy .env.example to .env and fill in the tokens first.")
+    return validated_tokens(dotenv_values(config, interpolate=False))
+
+
 def validated_tokens(values):
     tokens = {}
     for key in KEYS:
@@ -27,6 +33,8 @@ def validated_tokens(values):
 
 
 def install_windows_tokens(tokens):
+    if os.name != "nt":
+        raise ValueError("--windows requires native Windows Python.")
     command = """
         $ErrorActionPreference = 'Stop'
         $tokens = ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
@@ -68,12 +76,8 @@ def main():
     args = parser.parse_args()
     try:
         config = args.env_file.expanduser().resolve()
-        if not config.is_file():
-            raise ValueError("Copy .env.example to .env and fill in the tokens first.")
-        tokens = validated_tokens(dotenv_values(config, interpolate=False))
+        tokens = read_tokens(config)
         if args.windows:
-            if os.name != "nt":
-                raise ValueError("--windows requires native Windows Python.")
             install_windows_tokens(tokens)
             print("Saved MCP tokens as Windows user environment variables.")
             print("Fully quit and relaunch Codex or Claude Code from a new terminal or Start menu.")

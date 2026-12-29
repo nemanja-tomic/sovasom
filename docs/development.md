@@ -147,8 +147,9 @@ scripts, boot path, runtime builder and lifespan. The
 [backend logging reference](reference/backend/logging.md) covers the log format, request IDs and
 the privacy rule. The [backend worker reference](reference/backend/worker.md) covers the worker
 loop, its backoff and its healthcheck. The
-[backend database reference](reference/backend/database.md) covers model registration and the
-model/migration drift test. Full-stack and other long-running suites also run on the
+[backend database reference](reference/backend/database.md) covers model registration, the
+model/migration drift test and when a request's changes are saved. The [backend errors reference](reference/backend/errors.md) covers
+error responses, their codes and how to add an error. Full-stack and other long-running suites also run on the
 build server.
 
 ```sh

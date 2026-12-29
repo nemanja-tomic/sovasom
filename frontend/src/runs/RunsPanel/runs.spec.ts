@@ -216,6 +216,22 @@ test('an unavailable quantity draft can be explicitly discarded', async ({
   await expect(discard).toHaveCount(0);
 });
 
+test('a rejected unavailable quantity shows the reason and keeps the draft', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=office-runs-panel--shopping-unavailable-rejected&viewMode=story',
+  );
+  await expect(page.getByRole('alert')).toHaveText(
+    'Unavailable quantity cannot exceed the requested quantity.',
+  );
+  await expect(
+    page.getByRole('spinbutton', {
+      name: 'Unavailable quantity for Espresso requested by Sample colleague',
+    }),
+  ).toHaveValue('1');
+});
+
 test('the runner can open their own request from the run title beside the shopping list', async ({
   page,
 }) => {

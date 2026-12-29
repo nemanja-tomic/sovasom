@@ -162,4 +162,22 @@ def test_missing_env_file_does_not_create_profile(tmp_path):
     profile = tmp_path / ".zshrc"
     result = configure_mcp(tmp_path / "missing", profile)
     assert result.returncode == 1
+    assert result.stderr == (
+        "Onboarding failed: Copy .env.example to .env and fill in the tokens first.\n"
+    )
     assert not profile.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="checks the refusal outside Windows")
+def test_windows_setup_is_refused_on_other_systems(tmp_path):
+    config = tmp_path / ".env"
+    for key in ("GITHUB_PAT_TOKEN", "POSTMAN_API_KEY", "SONAR_TOKEN"):
+        set_key(config, key, "synthetic-token")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--env-file", str(config), "--windows"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "Onboarding failed: --windows requires native Windows Python.\n"

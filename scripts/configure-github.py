@@ -252,9 +252,9 @@ def main():
     os.umask(0o077)
     try:
         config_path = args.config.expanduser().resolve()
-        # Only private ignored files may hold operator-specific deployment inputs.
-        if not run("git", "check-ignore", str(config_path)):
-            raise ConfigurationError("The configuration path must be ignored by git.")
+        # Only private ignored files may hold operator-specific deployment inputs. Git exits
+        # with an error for any other path, so run() raises.
+        run("git", "check-ignore", str(config_path))
         config = json.loads(config_path.read_text()) if config_path.exists() else {}
         if config_path.exists():
             config_path.chmod(0o600)
@@ -278,7 +278,6 @@ def main():
             "GitHub configuration complete. Keep credential originals in your password manager. "
             "Remove bootstrap from the private setup JSON and rerun after initialization."
         )
-        return 0
     except ConfigurationError as error:
         print(str(error), file=sys.stderr)
         print(
@@ -295,6 +294,8 @@ def main():
             file=sys.stderr,
         )
         return 1
+    else:
+        return 0
 
 
 if __name__ == "__main__":

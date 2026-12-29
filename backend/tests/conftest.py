@@ -4,6 +4,7 @@ import logging
 import os
 import subprocess
 import sys
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -144,6 +145,60 @@ def sign_in(client, password="synthetic password only", email="colleague@example
         json={"email": email, "password": password},
         headers={"Origin": PUBLIC_ORIGIN, "X-CSRF-Token": token},
     )
+
+
+def headers_for(client):
+    return {
+        "Origin": PUBLIC_ORIGIN,
+        "X-CSRF-Token": client.cookies.get("__Host-office_csrf"),
+    }
+
+
+@pytest.fixture
+def colleague(office):
+    admin, _, _ = office
+    with TestClient(admin.app, base_url=PUBLIC_ORIGIN) as member:
+        assert sign_in(admin).status_code == 200
+        created = admin.post(
+            "/api/office/colleagues",
+            headers=headers_for(admin),
+            json={"email": "member@example.com", "display_name": "Sample member"},
+        )
+        assert created.status_code == 201
+        assert (
+            sign_in(member, created.json()["temporary_password"], "member@example.com").status_code
+            == 200
+        )
+        assert (
+            member.post(
+                "/api/auth/setup-password",
+                headers=headers_for(member),
+                json={"password": "synthetic member password"},
+            ).status_code
+            == 204
+        )
+        assert sign_in(member, "synthetic member password", "member@example.com").status_code == 200
+        yield member
+
+
+def assert_rejected(response, status, code, detail):
+    assert response.status_code == status
+    assert response.json() == {"detail": detail, "code": code}
+
+
+def wait_for_blocked_request(sessions):
+    """Return once a request waits for a lock that the test holds."""
+    waiting = text(
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    with sessions() as watcher:
+        for _ in range(100):
+            if watcher.scalar(waiting):
+                return
+            watcher.rollback()
+            time.sleep(0.05)
+    pytest.fail("No request waited for the lock")
 
 
 @pytest.fixture

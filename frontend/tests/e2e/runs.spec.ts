@@ -1,4 +1,5 @@
-import { expect, type BrowserContext } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { announceRun } from './announce-run';
 import { test } from './legacy-run';
 
 let secondContext: BrowserContext | undefined;
@@ -969,4 +970,142 @@ test('closing an empty run opens its terminal summary and the legacy shopping UR
 
   await page.goto(`/runs/${runId}/shopping`);
   await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
+});
+
+// Runs a competing change after the screen has decided to act, just before its request is sent.
+async function beforeSending(
+  page: Page,
+  url: RegExp,
+  change: () => Promise<void>,
+) {
+  await page.route(
+    url,
+    async (route) => {
+      await change();
+      await route.continue();
+    },
+    { times: 1 },
+  );
+}
+
+async function changeActiveRun(
+  page: Page,
+  method: 'POST' | 'PUT',
+  action: 'close' | 'deadline',
+  values = {},
+) {
+  const status = await page.evaluate(
+    async ({ method, action, values }) => {
+      const identity = await (await fetch('/api/auth/session')).json();
+      const run = await (await fetch('/api/office/runs/active')).json();
+      const response = await fetch(`/api/office/runs/${run.id}/${action}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': identity.csrf_token,
+        },
+        body: JSON.stringify({ revision: run.revision, ...values }),
+      });
+      return response.status;
+    },
+    { method, action, values },
+  );
+  expect(status).toBe(200);
+}
+
+test('a stale run action shows why it was rejected and keeps the run usable', async ({
+  page,
+}) => {
+  await signIn(page);
+  await announceRun(page);
+  const close = page.getByRole('button', { name: 'Close requests now' });
+  await expect(close).toBeVisible();
+  await beforeSending(page, /\/runs\/[^/]+\/close$/, () =>
+    changeActiveRun(page, 'PUT', 'deadline', { duration_minutes: 30 }),
+  );
+  const rejection = page.waitForResponse(/\/runs\/[^/]+\/close$/);
+  await close.click();
+  expect(await (await rejection).json()).toEqual({
+    detail: 'This run changed. Review the latest state and try again.',
+    code: 'run_changed',
+  });
+  await expect(page.getByRole('alert')).toHaveText(
+    'This run changed. Review the latest state and try again.',
+  );
+  await expect(page.locator('.run-deadline')).toContainText(/29:\d\d|30:00/);
+  await expect(close).toBeEnabled();
+});
+
+test('an announcement that loses the race leads to the active run', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  await page.goto('/runs/announce');
+  secondContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const second = await secondContext.newPage();
+  await signIn(second);
+  await second.goto('/runs/announce');
+  await beforeSending(page, /\/api\/office\/runs$/, async () => {
+    await second
+      .getByRole('button', { name: 'Announce a 15-minute run' })
+      .click();
+    await expect(second).toHaveURL(/\/runs\?announced=[^/]+$/);
+  });
+  const rejection = page.waitForResponse(/\/api\/office\/runs$/);
+  await page.getByRole('button', { name: 'Announce a 15-minute run' }).click();
+  expect((await (await rejection).json()).code).toBe('run_already_active');
+  await expect(page.getByRole('alert')).toHaveText(
+    'A colleague already announced the active run. The latest run is shown below.',
+  );
+  await page.getByRole('link', { name: 'View the active run' }).click();
+  await expect(page.locator('.active-run')).toBeVisible();
+});
+
+test('a request being edited locks when requests close first', async ({
+  page,
+}) => {
+  await signIn(page);
+  const pastry = `Closing pastry ${Date.now()}`;
+  await page.evaluate(async (name) => {
+    const identity = await (await fetch('/api/auth/session')).json();
+    const response = await fetch('/api/office/menus/bakery/items', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': identity.csrf_token,
+      },
+      body: JSON.stringify({ name, kind: 'other', price: '150' }),
+    });
+    if (!response.ok) throw new Error('Unable to create synthetic menu item');
+  }, pastry);
+  await announceRun(page);
+  await page.getByRole('link', { name: 'Choose items', exact: true }).click();
+  const request = page.getByRole('region', { name: 'Your request' });
+  await request
+    .getByRole('combobox', { name: 'Item', exact: true })
+    .selectOption({ label: pastry });
+  await request.getByRole('button', { name: 'Add line' }).click();
+  await request.getByRole('button', { name: 'Submit request' }).click();
+  await request.getByRole('link', { name: 'Edit request' }).click();
+  await request.getByLabel('Note for line 1').fill('Too late');
+  await beforeSending(page, /\/request\/[^/]+$/, () =>
+    changeActiveRun(page, 'POST', 'close'),
+  );
+  const rejection = page.waitForResponse(/\/request\/[^/]+$/);
+  await request.getByRole('button', { name: 'Save changes' }).click();
+  expect(await (await rejection).json()).toEqual({
+    detail: 'Requests are closed for this run.',
+    code: 'requests_closed',
+  });
+  await expect(request.getByRole('alert')).toHaveText(
+    'Requests are closed for this run.',
+  );
+  await expect(
+    request.getByRole('button', { name: 'Save changes' }),
+  ).toHaveCount(0);
+  await expect(
+    request.getByRole('region', { name: 'Latest saved request' }),
+  ).toContainText(`1 × ${pastry}`);
+  await expect(request.getByText('Too late')).toBeVisible();
 });

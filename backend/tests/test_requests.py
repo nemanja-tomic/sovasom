@@ -339,7 +339,10 @@ def test_request_mutation_racing_exact_deadline_keeps_shopping_contribution(offi
         with ThreadPoolExecutor(max_workers=2) as pool:
             mutation = pool.submit(mutate)
             closing = pool.submit(close)
-            assert mutation.result().json() == {"detail": "Requests are closed for this run."}
+            assert mutation.result().json() == {
+                "detail": "Requests are closed for this run.",
+                "code": "requests_closed",
+            }
             assert mutation.result().status_code == 409
             assert closing.result().json()["status"] == "shopping"
     assert client.get(path).json() == saved
@@ -389,6 +392,5 @@ def test_edits_and_withdrawals_stop_when_the_run_ends_early(office, action):
     )
     withdraw = client.delete(target, headers=headers, params=revision)
     assert (edit.status_code, withdraw.status_code) == (409, 409)
-    assert "closed" in edit.json()["detail"]
-    assert edit.headers["X-Error-Code"] == withdraw.headers["X-Error-Code"] == "requests_closed"
+    assert edit.json()["code"] == withdraw.json()["code"] == "requests_closed"
     assert client.get(path).json() == saved

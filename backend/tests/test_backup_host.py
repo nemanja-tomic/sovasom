@@ -40,3 +40,18 @@ def test_failed_dump_does_not_emit_a_partial_ciphertext(tmp_path):
     assert result.returncode != 0
     assert result.stdout == b""
     assert b"partial" not in result.stderr
+
+
+def test_backup_emits_only_the_ciphertext_and_exits_successfully(tmp_path):
+    for tool, output in (("docker", "synthetic dump"), ("age", "synthetic ciphertext")):
+        binary = tmp_path / tool
+        binary.write_text(f"#!{sys.executable}\nprint({output!r}, end='')\n")
+        binary.chmod(0o700)
+    result = subprocess.run(
+        [sys.executable, str(HOST), "backup", "--recipient", "age1synthetic"],
+        env={**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"]},
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == b"synthetic ciphertext"
+    assert result.stderr == b""

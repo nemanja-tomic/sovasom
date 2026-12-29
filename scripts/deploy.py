@@ -120,7 +120,6 @@ def main():
         else:
             deployment.deploy()
         print("Release healthy; record public HTTPS/browser verification privately.")
-        return 0
     except BackupError, OSError, ValueError, KeyError, subprocess.CalledProcessError:
         print(
             "Deployment failed; maintenance may remain active. Recover using the runbook. "
@@ -128,6 +127,8 @@ def main():
             file=sys.stderr,
         )
         return 1
+    else:
+        return 0
 
 
 if __name__ == "__main__":

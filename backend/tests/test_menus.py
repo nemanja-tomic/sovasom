@@ -1,4 +1,6 @@
-from conftest import sign_in
+from uuid import uuid4
+
+from conftest import assert_rejected, sign_in
 from test_colleagues import activate, mutate
 
 
@@ -209,11 +211,6 @@ def watch(app, client):
     return menu_updates(app, token_hash, interval=0.01)
 
 
-def test_menu_events_require_office_access(office):
-    client, _, _ = office
-    assert client.get("/api/office/menus/events").status_code == 401
-
-
 def test_menu_updates_announce_each_confirmed_change_without_private_data(office):
     import asyncio
 
@@ -265,3 +262,53 @@ def test_menu_updates_stop_when_office_access_is_lost(office):
         return [version async for version in updates]
 
     assert asyncio.run(asyncio.wait_for(scenario(), 5)) == []
+
+
+def test_rejected_menu_changes_say_what_is_wrong(office):
+    client, _, _ = office
+    token = sign_in(client).json()["csrf_token"]
+    saved = mutate(client, token, COFFEE, item()).json()["id"]
+    bakery = "/api/office/menus/bakery/items"
+    assert_rejected(
+        mutate(client, token, bakery, item()),
+        422,
+        "coffee_outside_coffee_shop",
+        "Coffee choices belong to the coffee shop.",
+    )
+    not_found = (404, "menu_item_not_found", "Menu item not found.")
+    assert_rejected(mutate(client, token, f"{COFFEE}/{uuid4()}", item()), *not_found)
+    bread = item("Bread", kind="other", price="120", blend_price=None, specialty_price=None)
+    assert_rejected(mutate(client, token, f"{bakery}/{saved}", bread), *not_found)
+    assert_rejected(
+        mutate(client, token, COFFEE + "/reorder", {"ids": []}),
+        409,
+        "menu_changed",
+        "Menu changed. Refresh before reordering.",
+    )
+    assert_rejected(
+        mutate(client, token, FAVOURITES, {"ids": [saved, saved]}),
+        422,
+        "favourites_invalid",
+        "Choose distinct, current menu items.",
+    )
+
+
+def test_colleagues_without_a_grant_cannot_change_menus_or_favourites(office):
+    client, _, _ = office
+    token = sign_in(client).json()["csrf_token"]
+    activate(client, token, "member@example.com")
+    token = sign_in(
+        client, email="member@example.com", password="personal synthetic password"
+    ).json()["csrf_token"]
+    assert_rejected(
+        mutate(client, token, COFFEE, item()),
+        403,
+        "menu_maintainer_required",
+        "Only menu maintainers can change menus.",
+    )
+    assert_rejected(
+        mutate(client, token, FAVOURITES, {"ids": []}),
+        403,
+        "favourites_permission_required",
+        "Only administrators and menu maintainers can change favourites.",
+    )

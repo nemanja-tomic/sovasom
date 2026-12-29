@@ -11,10 +11,13 @@ from office.logs import configure_logging
 
 
 def test_configured_logging_writes_json_lines_to_stdout(capsys):
+    def fail():
+        raise RuntimeError("synthetic failure")
+
     configure_logging()
     logging.getLogger("office.example").info("run closed", extra={"run_id": "r-1"})
     try:
-        raise RuntimeError("synthetic failure")
+        fail()
     except RuntimeError:
         logging.getLogger("office.example").exception("step failed")
 

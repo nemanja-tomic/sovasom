@@ -63,14 +63,18 @@ export const Loading: Story = { args: { load: () => new Promise(() => {}) } };
 export const Missing: Story = {
   args: {
     load: async () => {
-      throw new ApiError(404, 'This run could not be found.');
+      throw new ApiError(404, 'This run could not be found.', 'run_not_found');
     },
   },
 };
 export const AccessLost: Story = {
   args: {
     load: async () => {
-      throw new ApiError(403, 'Office access unavailable.');
+      throw new ApiError(
+        403,
+        'Office access unavailable.',
+        'office_access_unavailable',
+      );
     },
   },
 };

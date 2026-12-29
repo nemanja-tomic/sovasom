@@ -20,7 +20,6 @@ import { navigate } from '@/shared/navigation/navigation';
 import { useVisitDraft } from '@/shared/drafts/drafts';
 const belgrade = 'Europe/Belgrade';
 const pendingLabels = {
-  announce: 'Announcing…',
   deadline: 'Saving closing time…',
   close: 'Closing requests…',
   collect: 'Marking collected…',
@@ -229,24 +228,11 @@ export function RunsPanel({
         updateForm({ deadline: undefined, minutes: undefined });
       if (isTerminal(updated)) navigate(`/runs/${updated.id}`);
     } catch (problem) {
-      if (
-        action === 'announce' &&
-        problem instanceof ApiError &&
-        problem.status === 409
-      ) {
-        setNotice(
-          'A colleague announced a run at the same time. Showing their run.',
-        );
-      } else if (
-        problem instanceof ApiError &&
-        [403, 404, 409].includes(problem.status)
-      ) {
+      if (problem instanceof ApiError && problem.code) {
         setError(problem.message);
       } else {
         setError(
-          action === 'announce'
-            ? 'Could not announce the run. Check your connection and try again.'
-            : 'Could not update the run. Check your connection and try again.',
+          'Could not update the run. Check your connection and try again.',
         );
       }
     } finally {

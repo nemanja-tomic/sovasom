@@ -18,6 +18,7 @@ it('restores expiry guidance and lets the colleague sign out to another account'
         {
           detail:
             'Temporary password expired. Ask an office administrator for help.',
+          code: 'temporary_password_expired',
         },
         { status: 403 },
       );
@@ -56,7 +57,7 @@ it('preserves a self-reset handoff when focus refresh denies the revoked session
       }
       if (revoked)
         return Response.json(
-          { detail: 'Please sign in again.' },
+          { detail: 'Please sign in again.', code: 'sign_in_required' },
           { status: 401 },
         );
       if (input.endsWith('/notifications'))
@@ -116,7 +117,10 @@ it('returns to Menus after sign-in, blocks retained edits on role loss and clear
         return Response.json({ csrf_token: 'synthetic-csrf' });
       if (path.endsWith('/login')) signedIn = true;
       if (!signedIn)
-        return Response.json({ detail: 'Please sign in.' }, { status: 401 });
+        return Response.json(
+          { detail: 'Please sign in.', code: 'sign_in_required' },
+          { status: 401 },
+        );
       if (path.endsWith('/menus'))
         return Response.json([
           {
@@ -201,7 +205,7 @@ it('keeps a colleague credential handoff usable after session loss and clears pr
     vi.fn(async (path: string, init?: RequestInit) => {
       if (!signedIn)
         return Response.json(
-          { detail: 'Please sign in again.' },
+          { detail: 'Please sign in again.', code: 'sign_in_required' },
           { status: 401 },
         );
       if (path.endsWith('/colleagues') && init?.method === 'POST')
@@ -283,7 +287,10 @@ it('returns to Account after sign-in and clears profile drafts when its session 
         return Response.json({ csrf_token: 'synthetic-csrf' });
       if (path.endsWith('/login')) signedIn = true;
       if (!signedIn)
-        return Response.json({ detail: 'Please sign in.' }, { status: 401 });
+        return Response.json(
+          { detail: 'Please sign in.', code: 'sign_in_required' },
+          { status: 401 },
+        );
       if (path.endsWith('/notifications'))
         return Response.json({
           preferences: {

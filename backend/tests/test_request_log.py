@@ -56,6 +56,10 @@ def test_csrf_rejection_carries_the_request_id(client):
 
     assert response.status_code == 403
     assert response.headers["x-request-id"] == "trace-1"
+    assert response.json() == {
+        "detail": "Refresh the page and try again.",
+        "code": "csrf_rejected",
+    }
 
 
 def test_access_line_records_the_route_template_status_and_duration(client, json_logs):
@@ -105,7 +109,10 @@ def test_unhandled_exception_returns_json_500_and_logs_one_error(client, json_lo
     response = client.get("/api/test/failure")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Could not reach the office. Try again."}
+    assert response.json() == {
+        "detail": "Could not reach the office. Try again.",
+        "code": "server_error",
+    }
     assert response.headers["cache-control"] == "no-store"
     request = response.headers["x-request-id"]
     (error,) = [line for line in json_logs.lines() if line["level"] == "ERROR"]

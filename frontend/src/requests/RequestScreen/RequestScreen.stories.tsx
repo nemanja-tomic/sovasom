@@ -147,7 +147,11 @@ export const AccessLost: Story = {
     actions: {
       ...actions,
       detail: async () => {
-        throw new ApiError(403, 'Office access unavailable.');
+        throw new ApiError(
+          403,
+          'Office access unavailable.',
+          'office_access_unavailable',
+        );
       },
     },
   },

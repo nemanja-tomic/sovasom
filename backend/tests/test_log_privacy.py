@@ -30,7 +30,7 @@ def test_failure_paths_log_no_personal_data(office, json_logs):
     failed = post(runner, f"/api/office/runs/{run['id']}/cancel", {"revision": run["revision"]})
 
     def close_runs(at):
-        with sessions() as db:
+        with sessions.begin() as db:
             close_due_runs(db, at)
 
     closed = guarded("close due runs", close_runs, now[0] + timedelta(minutes=16))

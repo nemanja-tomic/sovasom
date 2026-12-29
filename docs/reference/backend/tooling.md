@@ -39,11 +39,15 @@ form their own group after third-party imports.
 | `DTZ`      | Naive `datetime` values without a timezone                                              |
 | `BLE`      | Blind `except Exception` blocks                                                         |
 | `PT`       | pytest style: composite assertions, broad `pytest.raises`, `parametrize` argument types |
+| `TID251`   | Banned imports: `HTTPException`, because the backend raises [domain errors](errors.md)  |
+| `TRY`      | How errors are raised and caught: a `raise` or a successful `return` inside its `try`   |
 
 Ignored rules:
 
 - `S603` and `S607` everywhere: scripts run fixed tools with argument lists. `S602` still rejects
   `shell=True`.
+- `TRY003` everywhere: it rejects messages where an exception is raised, which Pydantic validators
+  and scripts need.
 - `S101` and `S105`–`S108` in `backend/tests/`, and `S101` in `scripts/verify-*.py`: tests and
   verification scripts assert and use synthetic credentials and temporary paths.
 
@@ -119,20 +123,25 @@ delay the check that the backend refactors need first.
 
 ### Use `Annotated` for FastAPI dependencies
 
-**Reason:** `Annotated[Session, Depends(database)]` declares the real parameter type for type
+**Reason:** `Annotated[Account, Depends(office_member)]` declares the real parameter type for type
 checkers and keeps the function call out of the default value. All route modules now use it, so
-`B008` (function call in a default argument) needs no exception.
+`B008` (function call in a default argument) needs no exception. For the database session, use the
+`Db` alias from `office/dependencies.py`. It also sets the scope that
+[commits before the response](database.md#saving-a-requests-changes).
 
 **Rejected:** Keeping `= Depends(...)` defaults with a per-file `B008` ignore.
 
-### Ruff `TRY` waits for typed domain errors
+### Enable Ruff `TRY` without `TRY003`
 
-**Reason:** `TRY` flags raising generic exceptions and long messages at the raise site. The backend
-raises `HTTPException` and `ValueError` with inline messages from route and domain code. Fixing the
-findings well needs typed domain errors, which a later spec introduces. Enabling `TRY` first would
-produce a large set of `noqa` comments or a rewrite that the later spec replaces.
+**Reason:** `TRY` catches mistakes in error handling, such as a `try` block that also catches its
+own `raise`. The backend raises [typed domain errors](errors.md), so it no longer builds error
+messages in route and domain code. Pydantic validators and scripts still need a message where they
+raise, because that message is what people read. `TRY003` rejects those messages, so it is ignored
+everywhere. It accounted for 102 of the 117 findings when `TRY` was enabled, and the other 15 were
+fixed.
 
-**Rejected:** Enabling `TRY` now with a baseline of suppressions.
+**Rejected:** Enabling all of `TRY`, which would need an exception class for each message that is
+raised once. Ignoring `TRY003` only in `scripts/`, because backend validators need messages too.
 
 ### Ruff `ANN` waits for module-by-module tightening
 

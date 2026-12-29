@@ -31,8 +31,11 @@ def cancel_active_run(db: Session, run: Run, now: datetime, reason: str | None, 
         job.completed_at = now
 
 
-def close_due_runs(db: Session, now: datetime, *, commit: bool = True) -> int:
-    """Apply persisted closing work; safe to rerun after worker or host restarts."""
+def close_due_runs(db: Session, now: datetime) -> int:
+    """Apply persisted closing work in the caller's transaction, under the office lock.
+
+    Safe to rerun after worker or host restarts, or after a failed request undid the closing.
+    """
     db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
     jobs = list(
         db.scalars(
@@ -47,6 +50,4 @@ def close_due_runs(db: Session, now: datetime, *, commit: bool = True) -> int:
         if run and run.status == "accepting" and run.closes_at <= now:
             close_requests(db, run, now)
         job.completed_at = now
-    if jobs and commit:
-        db.commit()
     return len(jobs)

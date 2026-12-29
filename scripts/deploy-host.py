@@ -156,6 +156,23 @@ class Host:
                 "head",
             )
 
+    def stop(self) -> int:
+        try:
+            run(["age", "--version"], stdout=subprocess.DEVNULL)
+        except OSError, subprocess.CalledProcessError:
+            print(
+                "Host preflight failed: age is unavailable. Install the pinned "
+                "backup encryption tool before retrying; services were not stopped.",
+                file=sys.stderr,
+            )
+            return 1
+        active = self.root / "active.json"
+        if active.exists() and json.loads(active.read_text())["release"] != self.release:
+            (self.root / "previous.json").write_bytes(active.read_bytes())
+        (self.root / "maintenance").touch()
+        self.docker("stop", "web", "backend")
+        return 0
+
     def activate(self):
         self.start()
         active = self.root / "active.json"
@@ -254,20 +271,7 @@ def perform(args):
             case "pull":
                 host.pull(json.load(sys.stdin))
             case "stop":
-                try:
-                    run(["age", "--version"], stdout=subprocess.DEVNULL)
-                except OSError, subprocess.CalledProcessError:
-                    print(
-                        "Host preflight failed: age is unavailable. Install the pinned "
-                        "backup encryption tool before retrying; services were not stopped.",
-                        file=sys.stderr,
-                    )
-                    return 1
-                active = host.root / "active.json"
-                if active.exists() and json.loads(active.read_text())["release"] != host.release:
-                    (host.root / "previous.json").write_bytes(active.read_bytes())
-                (host.root / "maintenance").touch()
-                host.docker("stop", "web", "backend")
+                return host.stop()
             case "probe" | "backup":
                 host.backup(args.operation)
             case "migrate":
@@ -282,7 +286,6 @@ def perform(args):
                 host.start()
             case "rotate-password":
                 host.rotate_password(json.load(sys.stdin)["password"])
-        return 0
     except OSError, ValueError, KeyError, subprocess.CalledProcessError:
         print(
             "Release operation failed. Services may be stopped; inspect private evidence. "
@@ -290,6 +293,8 @@ def perform(args):
             file=sys.stderr,
         )
         return 1
+    else:
+        return 0
 
 
 if __name__ == "__main__":

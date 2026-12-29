@@ -117,7 +117,13 @@ it('stops protected request display when authoritative access is lost', async ()
     <RequestScreen id="original" editing actions={actions} onSaved={vi.fn()} />,
   );
   expect(await screen.findByLabelText('Note for line 1')).toBeVisible();
-  detail.mockRejectedValue(new ApiError(403, 'Office access unavailable.'));
+  detail.mockRejectedValue(
+    new ApiError(
+      403,
+      'Office access unavailable.',
+      'office_access_unavailable',
+    ),
+  );
   fireEvent.focus(window);
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Office access unavailable.',
@@ -748,7 +754,9 @@ it('shows confirmed quantities, lists unsaved differences and retries on the lat
     revision: 3,
     lines: [saved.lines[0], other],
   };
-  requests.edit.mockRejectedValueOnce(new ApiError(409, 'Changed'));
+  requests.edit.mockRejectedValueOnce(
+    new ApiError(409, 'Changed', 'request_changed'),
+  );
   requests.load.mockResolvedValue(latest);
   await twice(requests);
   expect(await screen.findByRole('alert')).toHaveTextContent(recoveryTitle);
@@ -817,7 +825,9 @@ it('keeps a failure visible after leaving and returning', async () => {
   fireEvent.click(
     await screen.findByRole('button', { name: 'Espresso Blend' }),
   );
-  requests.edit.mockRejectedValue(new ApiError(422, 'Rejected'));
+  requests.edit.mockRejectedValue(
+    new ApiError(422, 'Rejected', 'saved_line_invalid'),
+  );
   await twice(requests);
   expect(await screen.findByRole('alert')).toHaveTextContent('you wanted 2');
   requests.leave();

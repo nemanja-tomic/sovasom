@@ -1,8 +1,9 @@
 # Backend database reference
 
 Return to [development](../../development.md#checks-before-finishing). This page covers how the
-models are registered, how constraints are named and the tests that fail when the models and the
-migrations disagree.
+models are registered, how constraints are named, the tests that fail when the models and the
+migrations disagree, when a request's changes are saved, and why streaming endpoints open their own
+sessions.
 
 ## How it works
 
@@ -96,6 +97,94 @@ The name test covers the names the comparison skips. A CHECK constraint that is 
 a model but not in a migration fails the name test. A changed CHECK expression under the same name
 passes both tests, so review CHECK constraint changes by hand against the migration.
 
+### Saving a request's changes
+
+A request saves all of its changes or none of them. Every route and dependency that uses the
+database takes `db: Db` from `office/dependencies.py`, and all of them share one session. That
+session is one transaction, opened with `sessions.begin()`:
+
+| The request                                     | The changes | The client gets                  |
+| ----------------------------------------------- | ----------- | -------------------------------- |
+| The route returns                               | Committed   | The route's response             |
+| A route or dependency raises an error           | Undone      | The error's status and code      |
+| The route returns, then the commit itself fails | Undone      | 500 with the code `server_error` |
+
+`Db` declares its dependency with `scope="function"`, so the commit runs before the response is
+sent. Use the alias instead of writing `Depends(database)`, so that the scope can't be forgotten.
+
+Routes and the domain code they call never call `commit()` or `rollback()`. After a commit inside
+its block, a `sessions.begin()` session refuses further work.
+
+- Call `db.flush()` when the response needs a value that is generated on insert, such as a new menu
+  item's ID. Call `db.refresh(row)` as well to read a row back as the database stored it.
+- Call `db.flush()` inside the `constraint_errors` block that translates a
+  [broken database rule](errors.md#broken-database-rules). Without it, the rule can break at the
+  commit, after the route has returned.
+
+`backend/tests/test_transactions.py` makes a commit fail and expects a 500, so it fails when
+`scope="function"` is removed.
+
+#### Closing due runs
+
+`close_due_runs` closes the runs whose deadline has passed. A request that acts on a run, or shows
+one that may still be open, calls it first, in the request's own transaction. Run history doesn't
+call it, because it lists only collected and cancelled runs. `close_due_runs` takes the office lock,
+which is held until that transaction ends, so nothing changes between closing due runs and acting on
+one.
+
+If the request then fails, the closing is undone with it. For example, a runner extends the deadline
+of a run that has just fallen due. The request closes the run, rejects the change with a 409, and
+undoes the closing. The deadline is still in `closes_at`, so the next read of the run or the worker,
+about a second later, closes it again. No response shows the run as open in between.
+
+#### Many requests at once
+
+At most 10 requests hold a session at the same time (`MAX_REQUEST_SESSIONS` in
+`office/dependencies.py`). The others wait before they take a worker thread or a connection, so they
+don't block the requests that are already running.
+
+Without the limit, a burst of about 55 requests stops the app. A request keeps its connection across
+several steps, and each step needs one of the 40 worker threads. 15 requests hold every connection and
+wait for a thread, while 40 others hold every thread and wait for a connection. Nothing moves until
+the wait for a connection times out after 30 seconds.
+
+Keep the limit below the 15 connections in the pool. Menu streams open their own short sessions
+outside the limit, so some connections must stay free for them.
+`backend/tests/test_simultaneous_requests.py` sends 60 requests at once, alone and with 60 menu
+streams that open while the requests hold all the sessions they can. It fails without the limit, and
+with a limit of 15.
+
+#### Outside a request
+
+The worker's `close due runs` step opens its own `sessions.begin()`. Push delivery in
+`office/notifications/delivery.py` commits explicitly, because it must save its claim on a delivery
+before it calls the push service. The `office-*` commands open their own sessions too.
+
+### Streaming endpoints
+
+A streaming endpoint must not use the request's session, either directly or through an access check
+that depends on it. When FastAPI closes the session depends on the scope of the session's own
+dependency, and neither scope suits a stream:
+
+| Scope of the session dependency | FastAPI 0.165.0 closes the session | Effect on the stream                                  |
+| ------------------------------- | ---------------------------------- | ----------------------------------------------------- |
+| `request`, FastAPI's default    | When the stream ends               | Each open screen holds a database connection          |
+| `function`, which `Db` uses     | Around the first event             | The stream can't rely on the session for later events |
+
+The app has 15 database connections (SQLAlchemy's default pool: 5, plus 10 overflow), so with
+request scope about 15 open screens would block everyone else. Function scope on the access check
+alone doesn't prevent that, because the session keeps its own scope.
+
+Instead, check access in a plain dependency, one that returns rather than yields. It opens its own
+session with `request.app.state.sessions()`, calls the existing access checks and closes the session
+on return, before the first event is sent. Return plain values from it, not database objects. A
+rejected visitor still gets the normal error status, because the stream has not started. While
+streaming, open a short session for each database read and close it before waiting.
+
+`/api/office/menus/events` works this way: `stream_session` in `office/menus/routes.py` checks
+access, and `read_state` opens a session for each menu check. `backend/tests/test_menu_stream.py`
+opens several streams and fails if they keep connections checked out between checks.
+
 ## Decisions
 
 ### Names that PostgreSQL would generate over `pk_`/`fk_`/`uq_`/`ck_` templates
@@ -106,6 +195,35 @@ database. [ADR 0001](../../adr/0001-postgres-compatible-constraint-names.md) rec
 
 **Rejected:** The conventional `pk_`, `fk_`, `uq_` and `ck_` templates, which would rename every
 key in every table for no change in behaviour.
+
+### Commit before the response
+
+**Reason:** FastAPI cleans up a `yield` dependency after sending the response by default. With the
+commit in that cleanup, a save that fails still gives the client a success response. With
+`scope="function"` the commit runs first, so a failure becomes a 500. One dependency decides for
+every route, so none can forget to save or save half of its work.
+
+**Rejected:** The default scope, for the reason above. A commit in each route, as before, which each
+new route has to remember.
+
+### Limit how many requests hold a session
+
+**Reason:** FastAPI's `max_concurrency` makes the extra requests wait without using a thread or a
+connection. It is set once, on the shared `Db`, so it covers every route.
+
+**Rejected:** A larger connection pool, which only moves the point where the app stops. A shorter
+connection timeout, which turns the stop into errors. A limit of 15, the size of the pool: the app
+still stops when menu streams open while requests hold every connection.
+
+### Close due runs in the request's transaction
+
+**Reason:** The office lock is held from closing due runs until the request is saved, so the exact
+deadline is respected. Undoing the closing when the request fails loses nothing, because it is worked
+out again from `closes_at`.
+
+**Rejected:** A separate transaction that closes due runs first. It releases the office lock between
+closing due runs and acting on the run. A run can pass its closing deadline in that gap and still look
+open, so its deadline could be extended or a request withdrawn.
 
 ### A name test beside Alembic's comparison
 

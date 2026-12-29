@@ -108,6 +108,7 @@ test('rejects a stale deadline action and refreshes shopping', async () => {
     throw new ApiError(
       409,
       'This run changed. Review the latest state and try again.',
+      'run_changed',
     );
   });
   renderPanel({
@@ -325,6 +326,46 @@ test('a failed collection never appears successful and stays retryable', async (
   expect(
     screen.getByRole('button', { name: 'Everything collected' }),
   ).toBeEnabled();
+});
+
+test.each([
+  {
+    shows: 'the server reason for a rejected value',
+    problem: new ApiError(
+      422,
+      'Unavailable quantity cannot exceed the requested quantity.',
+      'unavailable_quantity_too_high',
+    ),
+    text: 'Unavailable quantity cannot exceed the requested quantity.',
+  },
+  {
+    shows: 'the server reason for another conflict',
+    problem: new ApiError(
+      409,
+      'This run has already ended. Refresh to see the latest state.',
+      'run_ended',
+    ),
+    text: 'This run has already ended. Refresh to see the latest state.',
+  },
+  {
+    shows: 'the connection message without a code',
+    problem: new ApiError(409, 'Could not reach the office. Try again.'),
+    text: 'Could not update the run. Check your connection and try again.',
+  },
+])('a rejected run action shows $shows', async ({ problem, text }) => {
+  renderPanel({
+    load: async () => run,
+    announce: async () => run,
+    cancel: async () => run,
+    close: async () => {
+      throw problem;
+    },
+  });
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Close requests now' }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(text);
+  expect(screen.queryByText('Requests closed.')).toBeNull();
 });
 
 test('collection opens the run summary and closing early stays on the postcard', async () => {

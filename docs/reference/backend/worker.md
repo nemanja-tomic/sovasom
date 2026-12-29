@@ -29,6 +29,9 @@ Each tick reads the clock and passes that time to two steps, run in order:
 | `close due runs`         | `close_due_runs`: closes runs whose closing job is due       |
 | `deliver pending pushes` | `deliver_pending`: reconciles reminders and sends due pushes |
 
+`close_due_runs` never commits, so its step runs it in `sessions.begin()`. Delivery commits its own
+work; see [saving changes outside a request](database.md#outside-a-request).
+
 Each step runs in its own guard. When a step raises an `Exception`, the guard logs one
 `worker step failed` line at `ERROR`, with the `step` name and the traceback, and the next step
 still runs in the same tick. The traceback has no exception messages; see the

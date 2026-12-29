@@ -6,9 +6,9 @@ import time
 import uuid
 
 from starlette.datastructures import MutableHeaders
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from office.error_responses import WebErrorCode, error_response
 from office.logs import request_id
 
 logger = logging.getLogger(__name__)
@@ -18,11 +18,10 @@ UNMATCHED = "<unmatched>"
 # Accept a caller's ID only if it is short and cannot break a log line or a header.
 _WELL_FORMED = re.compile(r"[A-Za-z0-9._-]{1,128}")
 # The frontend's own fallback text, so users see what they saw before this handler existed.
-SERVER_ERROR = JSONResponse(
-    {"detail": "Could not reach the office. Try again."},
-    status_code=500,
-    headers={"Cache-Control": "no-store"},
+SERVER_ERROR = error_response(
+    500, "Could not reach the office. Try again.", WebErrorCode.SERVER_ERROR
 )
+SERVER_ERROR.headers["Cache-Control"] = "no-store"
 
 
 class RequestLogMiddleware:

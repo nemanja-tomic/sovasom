@@ -72,9 +72,19 @@ line-length = 100
 src = ["backend"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "S", "SIM", "C90", "FAST", "RUF", "DTZ", "BLE", "PT"]
-# Scripts run fixed tools with argument lists; S602 still rejects shell=True.
-ignore = ["S603", "S607"]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "C90", "FAST", "RUF", "DTZ", "BLE", "PT", "TID251", "TRY"]
+ignore = [
+  # Scripts run fixed tools with argument lists; S602 still rejects shell=True.
+  "S603",
+  "S607",
+  # Pydantic validators and scripts need a message where they raise.
+  "TRY003",
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"fastapi.HTTPException".msg = "Raise a domain error; see docs/reference/backend/errors.md."
+"fastapi.exceptions.HTTPException".msg = "Raise a domain error; see docs/reference/backend/errors.md."
+"starlette.exceptions.HTTPException".msg = "Raise a domain error; see docs/reference/backend/errors.md."
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15

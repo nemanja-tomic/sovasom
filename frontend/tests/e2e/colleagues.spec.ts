@@ -341,3 +341,28 @@ test('administrator hands off a credential and manages office membership across 
     await context.close();
   }
 });
+
+test('administrator reads why a colleague’s email was rejected and corrects it', async ({
+  page,
+}) => {
+  await page.goto('/colleagues');
+  await page.getByLabel('Email', { exact: true }).fill('colleague@example.com');
+  await page
+    .getByLabel('Password', { exact: true })
+    .fill('synthetic password only');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const email = page.getByLabel('Login email', { exact: true });
+  const add = page.getByRole('button', { name: 'Add colleague', exact: true });
+  await page.getByLabel('Display name', { exact: true }).fill('Ana');
+  // The browser's email field accepts an address without a top-level domain.
+  await email.fill('ana@office');
+  await add.click();
+  await expect(page.getByRole('alert')).toHaveText('Enter a valid email.');
+  await expect(email).toHaveValue('ana@office');
+  await email.fill(`ana-${randomUUID()}@example.com`);
+  await add.click();
+  await expect(
+    page.getByRole('heading', { name: 'Private credential handoff' }),
+  ).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});

@@ -34,7 +34,7 @@ def serve(worker: str, settings: Settings, transport: Callable[..., int]) -> NoR
     with open_sessions(settings) as sessions, running(worker):
 
         def close_runs(at: datetime) -> None:
-            with sessions() as db:
+            with sessions.begin() as db:
                 close_due_runs(db, at)
 
         def deliver_pushes(at: datetime) -> None:

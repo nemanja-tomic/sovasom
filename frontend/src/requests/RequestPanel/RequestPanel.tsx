@@ -254,7 +254,7 @@ export function RequestPanel({
           : 'Could not save your request. Try again.';
       setError(message);
       if (problem instanceof ApiError && problem.status === 409) {
-        if (message === 'Requests are closed for this run.') setBlocked(true);
+        if (problem.code === 'requests_closed') setBlocked(true);
         onConflict?.(message);
       }
       try {

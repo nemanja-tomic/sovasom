@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import (
     BaseModel,
@@ -19,15 +19,22 @@ from pydantic import (
     model_validator,
 )
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from office.accounts.models import Account, Grant, LoginSession, Membership
 from office.accounts.routes import (
-    SESSION_COOKIE,
-    database,
-    digest,
+    authenticated_member,
+    current_session,
     locked_office_member,
     office_member,
+)
+from office.dependencies import Db
+from office.menus.errors import (
+    CoffeeOutsideCoffeeShop,
+    FavouritesInvalid,
+    FavouritesPermissionRequired,
+    MenuChanged,
+    MenuItemNotFound,
+    MenuMaintainerRequired,
 )
 from office.menus.models import FAVOURITE_SLOTS, MenuItem
 
@@ -38,7 +45,8 @@ Money = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2, allow_in
 
 class ItemValues(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=100)
+    # No min_length: Pydantic would check it first and hide our message for an empty name.
+    name: str = Field(max_length=100)
     kind: Literal["coffee", "other"]
     price: Money | None = None
     blend_price: Money | None = None
@@ -83,10 +91,10 @@ class ItemView(ItemValues):
 
 def maintainer(
     account: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     if not db.get(Grant, (account.id, "menu_maintainer")):
-        raise HTTPException(403, "Only menu maintainers can change menus.")
+        raise MenuMaintainerRequired
     return account
 
 
@@ -112,7 +120,7 @@ def catalogue(db):
 @router.get("")
 def browse(
     actor: Annotated[Account, Depends(office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     return catalogue(db)
 
@@ -157,20 +165,31 @@ async def menu_updates(app, token_hash: str, interval: float) -> AsyncIterator[s
         await asyncio.sleep(interval)
 
 
+def stream_session(request: Request) -> str:
+    """Check office access and return the session's token hash, holding no connection afterwards.
+
+    The session closes before the stream starts, whatever scope the request's own session has. A
+    request-scoped session would keep a connection for as long as the screen stays open.
+    """
+    with request.app.state.sessions() as db:
+        session = current_session(request, db)
+        office_member(authenticated_member(request, session, db))
+        return session.token_hash
+
+
 @router.get("/events", response_class=EventSourceResponse)
 async def menu_events(
     request: Request,
-    actor: Annotated[Account, Depends(office_member, scope="function")],
+    token_hash: Annotated[str, Depends(stream_session)],
 ) -> AsyncIterator[ServerSentEvent]:
     """Announce menu versions only; clients fetch the menu through the authorised endpoint."""
-    token_hash = digest(request.cookies.get(SESSION_COOKIE, ""))
     async for version in menu_updates(request.app, token_hash, interval=1.0):
         yield ServerSentEvent(event="menu", id=version, data=version)
 
 
 def validate_shop(shop, values):
     if shop == "bakery" and values.kind == "coffee":
-        raise HTTPException(422, "Coffee choices belong to the coffee shop.")
+        raise CoffeeOutsideCoffeeShop
 
 
 @router.post("/{shop}/items", response_model=ItemView, status_code=201)
@@ -178,7 +197,7 @@ def add(
     shop: Shop,
     values: ItemValues,
     actor: Annotated[Account, Depends(maintainer)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     validate_shop(shop, values)
     rows = items(db, shop)
@@ -186,7 +205,8 @@ def add(
         shop=shop, position=max((r.position for r in rows), default=-1) + 1, **values.model_dump()
     )
     db.add(row)
-    db.commit()
+    # The response contains the new item's ID.
+    db.flush()
     return row
 
 
@@ -202,10 +222,10 @@ class Favourites(BaseModel):
 def curate(
     values: Favourites,
     actor: Annotated[Account, Depends(locked_office_member)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ) -> dict[str, bool]:
     if not any(db.get(Grant, (actor.id, role)) for role in ("administrator", "menu_maintainer")):
-        raise HTTPException(403, "Only administrators and menu maintainers can change favourites.")
+        raise FavouritesPermissionRequired
     positions = {id: index for index, id in enumerate(values.ids)}
     rows = db.scalars(
         select(MenuItem).where(
@@ -214,10 +234,9 @@ def curate(
     ).all()
     eligible = {row.id for row in rows if not row.retired}
     if len(eligible.intersection(positions)) != len(values.ids):
-        raise HTTPException(422, "Choose distinct, current menu items.")
+        raise FavouritesInvalid
     for row in rows:
         row.favourite_position = positions.get(row.id)
-    db.commit()
     return {"saved": True}
 
 
@@ -226,15 +245,14 @@ def reorder(
     shop: Shop,
     values: Reorder,
     actor: Annotated[Account, Depends(maintainer)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     rows = items(db, shop)
     if len(set(values.ids)) != len(values.ids) or set(values.ids) != {row.id for row in rows}:
-        raise HTTPException(409, "Menu changed. Refresh before reordering.")
+        raise MenuChanged
     positions = {id: index for index, id in enumerate(values.ids)}
     for row in rows:
         row.position = positions[row.id]
-    db.commit()
     return {"saved": True}
 
 
@@ -244,15 +262,14 @@ def edit(
     item_id: UUID,
     values: ItemValues,
     actor: Annotated[Account, Depends(maintainer)],
-    db: Annotated[Session, Depends(database)],
+    db: Db,
 ):
     validate_shop(shop, values)
     row = db.get(MenuItem, item_id)
     if not row or row.shop != shop:
-        raise HTTPException(404, "Menu item not found.")
+        raise MenuItemNotFound
     for key, value in values.model_dump().items():
         setattr(row, key, value)
     if row.retired:
         row.favourite_position = None
-    db.commit()
     return row

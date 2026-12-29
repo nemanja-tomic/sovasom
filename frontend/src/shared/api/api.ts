@@ -143,7 +143,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     throw new ApiError(
       response.status,
       body.detail || 'Could not reach the office. Try again.',
-      response.headers.get('X-Error-Code') ?? undefined,
+      body.code,
     );
   }
   return response.status === 204 ? (undefined as T) : response.json();

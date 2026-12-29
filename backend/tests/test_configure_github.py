@@ -219,6 +219,16 @@ def test_repository_inputs_must_be_untracked_and_ignored_before_uploads(operator
     assert not any("set" in entry["args"] for entry in records(log))
 
 
+def test_configuration_file_must_be_ignored_by_git(operator):
+    run, _config, _setup, log = operator
+    original = (REPO / "README.md").read_text()
+    result = run("--config", str(REPO / "README.md"))
+    assert result.returncode == 1
+    assert "git command failed" in result.stderr
+    assert (REPO / "README.md").read_text() == original
+    assert not log.exists()
+
+
 def test_custom_port_uploads_separately_and_looks_up_bracketed_host_key(operator):
     run, config, _setup, log = operator
     result = run("--ssh-port", "2222")
@@ -352,3 +362,29 @@ def test_valid_but_mismatched_push_keys_block_uploads(operator, vapid_setup):
     assert "matching P-256" in result.stderr
     assert not any("set" in entry["args"] for entry in records(log))
     assert values["vapid_private_key"] not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("kind", ["another algorithm", "another curve"])
+def test_push_private_key_of_another_kind_blocks_uploads(operator, vapid_setup, kind):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+
+    run, _, setup, log = operator
+    key = (
+        ed25519.Ed25519PrivateKey.generate()
+        if kind == "another algorithm"
+        else ec.generate_private_key(ec.SECP384R1())
+    )
+    private = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    values = json.loads(setup.read_text())
+    values.update(vapid_setup, vapid_private_key=private)
+    setup.write_text(json.dumps(values))
+    result = run()
+    assert result.returncode == 1
+    assert "matching P-256" in result.stderr
+    assert not any("set" in entry["args"] for entry in records(log))
+    assert private not in result.stdout + result.stderr

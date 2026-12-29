@@ -19,10 +19,9 @@ Work through the review's deepening candidates and standards findings as a seque
 ## Planned specs
 
 1. **Backend hygiene** (`backend-hygiene`): Ruff rules and format check, ty, packaging and entry points, runtime builder and lifespan, configuration constants, JSON logging with request IDs, worker guard and heartbeat, model/migration drift test, constraint naming convention. See [spec](../backend-hygiene/spec.md).
-2. **Transactions and domain errors** (review candidate 2): the session dependency owns commit and rollback, settling due runs moves to its own transaction, typed domain errors with one translating handler. Also carries:
-   - **Validation messages reach the client** (review: "Validation messages discarded"). Return field-level messages from `RequestValidationError` without inputs, and remove the hand-written check in `edit_profile`.
-   - **Map `IntegrityError` by constraint name** (review: "IntegrityError as control flow"). Unblocked by the constraint naming convention in Backend hygiene.
-   - Revisit Ruff `TRY` once typed domain errors exist.
+2. **Transactions and domain errors** (`transactions-and-domain-errors`, review candidate 2): the session dependency owns commit and rollback and commits before the response is sent, and typed domain errors have one translating handler. See [spec](../transactions-and-domain-errors/spec.md).
+   - Closing due runs stays in the request's transaction. The review proposed its own transaction, but that releases the office lock before the request acts on the run, so a run could pass its closing deadline unnoticed.
+   - Also carries: validation messages that reach the client, `IntegrityError` mapped by constraint name, Ruff `TRY`, and a fix for menu streams that each hold a database connection.
 3. **Run lifecycle** (review candidate 1): one module owns every Run transition and its side effects.
 4. **Office access** (review candidate 3): one access module and typed dependency aliases. Includes the review's call to record or change the office-wide `Installation` lock as an ADR.
 5. **Response schemas as the HTTP interface** (review candidate 4): Pydantic response models, OpenAPI export, generated frontend client, one Money type.

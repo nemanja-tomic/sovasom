@@ -5,13 +5,16 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from office.accounts.colleagues import membership_router
 from office.accounts.colleagues import router as colleagues_router
+from office.accounts.errors import CsrfRejected
 from office.accounts.routes import CSRF_COOKIE, router
 from office.config import Settings
+from office.dependencies import Db
+from office.error_responses import domain_error_response, invalid_input_response
+from office.errors import DomainError
 from office.menus.routes import router as menus_router
 from office.notifications.routes import router as notifications_router
 from office.request_log import RequestLogMiddleware
@@ -56,7 +59,7 @@ def create_app(settings: Settings | None = None, clock=None) -> FastAPI:
                 and secrets.compare_digest(token, request.cookies.get(CSRF_COOKIE, ""))
             )
             if not valid:
-                return JSONResponse({"detail": "Refresh the page and try again."}, status_code=403)
+                return domain_error_response(CsrfRejected())
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -64,14 +67,17 @@ def create_app(settings: Settings | None = None, clock=None) -> FastAPI:
     # Added after protect_requests, so it wraps it: CSRF rejections carry the request ID too.
     app.add_middleware(RequestLogMiddleware)
 
+    @app.exception_handler(DomainError)
+    async def domain_error(request, exc):
+        return domain_error_response(exc)
+
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, exc):
-        return JSONResponse({"detail": "Check the supplied values."}, status_code=422)
+        return invalid_input_response(exc.errors())
 
     @app.get("/api/health")
-    def health():
-        with app.state.sessions() as db:
-            db.execute(text("SELECT 1"))
+    def health(db: Db):
+        db.execute(text("SELECT 1"))
         return {"status": "ok"}
 
     app.include_router(router)
