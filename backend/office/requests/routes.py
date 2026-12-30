@@ -15,13 +15,11 @@ from office.requests.errors import (
     ItemUnavailable,
     RequestAlreadySubmitted,
     RequestChanged,
-    RequestsClosed,
     SavedLineInvalid,
     UnavailableSelectionIncreased,
 )
 from office.requests.models import RequestLine, SubmittedRequest, withdraw_request
-from office.runs.lifecycle import close_due_runs
-from office.runs.models import Run
+from office.runs.lifecycle import require_open_run
 
 router = APIRouter(prefix="/api/office/runs")
 
@@ -101,15 +99,6 @@ def load_request_summary(db, run_id, account_id):
     }
 
 
-def require_open_run(db, run_id, request):
-    # The caller holds the office lock shared by menu writes and run transitions.
-    now = request.app.state.now()
-    close_due_runs(db, now)
-    run = db.get(Run, run_id)
-    if not run or run.status != "accepting" or now >= run.closes_at:
-        raise RequestsClosed
-
-
 def require_current_request(db, run_id, account_id, request_id, revision):
     saved = own_request(db, run_id, account_id)
     if not saved or saved.id != request_id or saved.revision != revision:
@@ -156,7 +145,7 @@ def submit(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    require_open_run(db, run_id, request)
+    require_open_run(db, run_id, request.app.state.now())
     if own_request(db, run_id, actor.id):
         raise RequestAlreadySubmitted
     saved = SubmittedRequest(run_id=run_id, account_id=actor.id)
@@ -176,7 +165,7 @@ def edit(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    require_open_run(db, run_id, request)
+    require_open_run(db, run_id, request.app.state.now())
     saved = require_current_request(db, run_id, actor.id, request_id, values.revision)
     remaining = {
         row.id: (row, item)
@@ -214,6 +203,6 @@ def withdraw(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    require_open_run(db, run_id, request)
+    require_open_run(db, run_id, request.app.state.now())
     saved = require_current_request(db, run_id, actor.id, request_id, revision)
     withdraw_request(db, saved)

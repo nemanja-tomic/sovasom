@@ -10,6 +10,10 @@ Use `fastapi` (`.agents/skills/fastapi/SKILL.md`) when writing or reviewing Fast
 
 Reject a request by raising a domain error: a class in the feature's `errors.py` with a category from `office/errors.py` as its parent. Never raise `HTTPException` or build an error body by hand. Before adding or changing an error, read `docs/reference/backend/errors.md`.
 
+## Runs
+
+Change a Run only through `office/runs/lifecycle.py`. Before adding or changing an action on a Run, read `docs/reference/backend/runs.md`.
+
 ## Development tools
 
 - Use uv for backend dependency management, Python installation, and virtual environment management. Run backend commands through `uv run` from the repository root, where `pyproject.toml` and `uv.lock` live.

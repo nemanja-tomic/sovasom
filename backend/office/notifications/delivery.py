@@ -3,15 +3,17 @@
 import json
 import logging
 import uuid
+from datetime import datetime
 from typing import Protocol, cast
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from office import constants
 from office.accounts.models import Account, Installation, LoginSession, Membership
 from office.notifications.models import ClosingReminder, Delivery, Preferences, Subscription
 from office.requests.models import SubmittedRequest
-from office.runs.models import Run
+from office.runs.models import Run, RunStatus
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +82,29 @@ def enqueue_joined_update(db, run, now, event_type, actor_id):
             )
 
 
+def follow_deadline(reminder: Delivery, run: Run, now: datetime) -> None:
+    """Set when a closing reminder is sent and expires from the run's current deadline."""
+    reminder.due_at = max(now, run.closes_at - constants.CLOSING_REMINDER_LEAD)
+    reminder.expires_at = run.closes_at
+
+
+def reschedule_closing_reminders(db: Session, run: Run, now: datetime) -> None:
+    """Move the run's waiting reminders to its new deadline, even those already tried.
+
+    `reconcile_reminders` skips tried reminders, so a failed and postponed one would not move.
+    """
+    for delivery in db.scalars(
+        select(Delivery)
+        .where(
+            Delivery.run_id == run.id,
+            Delivery.category == "closing_reminders",
+            Delivery.completed_at.is_(None),
+        )
+        .with_for_update()
+    ):
+        follow_deadline(delivery, run, now)
+
+
 def reconcile_reminders(sessions, now):
     """Recompute unsent due times from current deadlines under the office lock.
 
@@ -98,10 +123,9 @@ def reconcile_reminders(sessions, now):
             .with_for_update()
         ):
             run = db.get(Run, job.run_id)
-            if run and run.status == "accepting":
-                job.due_at = max(now, run.closes_at - constants.CLOSING_REMINDER_LEAD)
-                job.expires_at = run.closes_at
-        for run in db.scalars(select(Run).where(Run.status == "accepting")):
+            if run and run.status == RunStatus.ACCEPTING:
+                follow_deadline(job, run, now)
+        for run in db.scalars(select(Run).where(Run.status == RunStatus.ACCEPTING)):
             if run.closes_at <= now or run.closes_at - constants.CLOSING_REMINDER_LEAD > now:
                 continue
             # Initially short runs skip reminders; a deadline edit may enable one.
@@ -181,7 +205,7 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
                 or not run
                 or (
                     job.category != "joined_updates"
-                    and (run.status != "accepting" or run.closes_at <= now)
+                    and (run.status != RunStatus.ACCEPTING or run.closes_at <= now)
                 )
             ):
                 job.completed_at = now
@@ -189,10 +213,10 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
                 continue
             if job.category == "joined_updates":
                 expected = {
-                    "deadline": "accepting",
-                    "closed": "shopping",
-                    "collected": "collected",
-                    "cancelled": "cancelled",
+                    "deadline": RunStatus.ACCEPTING,
+                    "closed": RunStatus.SHOPPING,
+                    "collected": RunStatus.COLLECTED,
+                    "cancelled": RunStatus.CANCELLED,
                 }
                 session = db.get(LoginSession, subscription.session_hash)
                 submitted = db.scalar(

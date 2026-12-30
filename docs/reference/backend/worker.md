@@ -24,10 +24,10 @@ healthcheck that reads it.
 
 Each tick reads the clock and passes that time to two steps, run in order:
 
-| Step                     | Does                                                         |
-| ------------------------ | ------------------------------------------------------------ |
-| `close due runs`         | `close_due_runs`: closes runs whose closing job is due       |
-| `deliver pending pushes` | `deliver_pending`: reconciles reminders and sends due pushes |
+| Step                     | Does                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `close due runs`         | `close_due_runs`: closes runs that still accept requests [after their closing deadline](runs.md#closing-at-the-deadline) |
+| `deliver pending pushes` | `deliver_pending`: reconciles reminders and sends due pushes                                                             |
 
 `close_due_runs` never commits, so its step runs it in `sessions.begin()`. Delivery commits its own
 work; see [saving changes outside a request](database.md#outside-a-request).

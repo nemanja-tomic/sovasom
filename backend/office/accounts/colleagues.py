@@ -9,7 +9,7 @@ from typing import Annotated
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, StrictBool, field_validator
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from office import constants
@@ -27,9 +27,7 @@ from office.accounts.profiles import DisplayNameValue, account_profile
 from office.accounts.routes import locked_office_member, passwords
 from office.database import constraint_errors
 from office.dependencies import Db
-from office.requests.models import RequestLine, SubmittedRequest, withdraw_request
-from office.runs.lifecycle import cancel_active_run, close_due_runs
-from office.runs.models import Run
+from office.runs.lifecycle import member_erased, member_left
 
 router = APIRouter(prefix="/api/office/colleagues")
 membership_router = APIRouter(prefix="/api/office/membership")
@@ -169,18 +167,7 @@ def apply_membership_removal(
     account_id = membership.account_id
     protect_last_administrator(db, account_id)
     now = clock()
-    close_due_runs(db, now)
-    run = db.scalar(select(Run).where(Run.status.in_(("accepting", "shopping"))))
-    if run and run.runner_id == account_id:
-        cancel_active_run(db, run, now, "The runner's office membership ended.", actor_id)
-    elif run and run.status == "accepting":
-        saved = db.scalar(
-            select(SubmittedRequest).where(
-                SubmittedRequest.run_id == run.id, SubmittedRequest.account_id == account_id
-            )
-        )
-        if saved:
-            withdraw_request(db, saved)
+    member_left(db, account_id, actor_id, now)
     membership.active = False
     assign_permissions(
         account_id, Permissions(is_administrator=False, is_menu_maintainer=False), db
@@ -228,25 +215,7 @@ def delete_account(
         raise ColleagueNotFound
     if membership.active:
         apply_membership_removal(db, membership, request.app.state.now, actor.id)
-    db.execute(
-        update(Run)
-        .where(
-            Run.status == "shopping",
-            Run.id.in_(
-                select(SubmittedRequest.run_id).where(SubmittedRequest.account_id == account_id)
-            ),
-        )
-        .values(revision=Run.revision + 1)
-    )
-    db.execute(
-        update(RequestLine)
-        .where(
-            RequestLine.request_id.in_(
-                select(SubmittedRequest.id).where(SubmittedRequest.account_id == account_id)
-            )
-        )
-        .values(note="")
-    )
+    member_erased(db, account_id)
     db.delete(account)
 
 

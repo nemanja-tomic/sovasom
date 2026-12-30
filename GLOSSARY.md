@@ -56,6 +56,9 @@ The runner’s consolidated view of requested items, grouped by shop, item, coff
 **Collected run**:
 A run the runner has marked collected, ending its lifecycle and freeing the office to announce another run.
 
+**Accepting requests**:
+The active phase from a run's announcement until requests close, while colleagues can submit, change or withdraw requests.
+
 **Closing deadline**:
 The instant at which a run stops accepting request submissions, changes and withdrawals.
 
@@ -63,7 +66,7 @@ The instant at which a run stops accepting request submissions, changes and with
 The active phase after requests close, while the runner collects requested items or records unavailable quantities.
 
 **Cancelled run**:
-A run ended without completion, either by the runner or an office administrator, or because it had no requested items at its closing deadline.
+A run ended without completion: by the runner or an office administrator, because it had no requested items when requests closed, or because the runner's office membership ended.
 
 **Unavailable quantity**:
 The portion of a requested quantity the runner records as unobtainable on a particular run, preserved alongside the original request.

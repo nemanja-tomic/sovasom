@@ -126,11 +126,14 @@ its block, a `sessions.begin()` session refuses further work.
 
 #### Closing due runs
 
-`close_due_runs` closes the runs whose deadline has passed. A request that acts on a run, or shows
-one that may still be open, calls it first, in the request's own transaction. Run history doesn't
-call it, because it lists only collected and cancelled runs. `close_due_runs` takes the office lock,
-which is held until that transaction ends, so nothing changes between closing due runs and acting on
-one.
+`close_due_runs` closes the runs whose deadline has passed. The [runs reference](runs.md) covers what
+closing does to a run. Reading a run closes overdue runs first, in the request's own transaction, so
+a route doesn't call `close_due_runs`. It reads the run with `active_run`, `get_run` or
+`require_open_run`, and the [runs reference](runs.md#reading-a-run) says when to use which. Run
+history and reading one's own request don't close overdue runs.
+
+`close_due_runs` takes the office lock, which is held until that transaction ends, so nothing changes
+between closing due runs and acting on one.
 
 If the request then fails, the closing is undone with it. For example, a runner extends the deadline
 of a run that has just fallen due. The request closes the run, rejects the change with a 409, and

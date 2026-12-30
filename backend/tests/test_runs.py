@@ -6,12 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from conftest import PUBLIC_ORIGIN
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from test_requests import prepare
 
-from office.runs.models import Run, RunCloseJob
-from office.runs.routes import generated_title
+from office.runs.lifecycle import close_due_runs
+from office.runs.models import Run
+from office.runs.titles import generated_title
 
 
 def csrf(client):
@@ -27,7 +30,7 @@ def sign_in(client, password="synthetic password only", email="colleague@example
     )
 
 
-def test_announcement_persists_both_shop_run_and_durable_close_work(office):
+def test_announcement_persists_both_shop_run_and_its_closing_deadline(office):
     client, now, sessions = office
     assert sign_in(client).status_code == 200
     response = client.post(
@@ -45,10 +48,10 @@ def test_announcement_persists_both_shop_run_and_durable_close_work(office):
     assert "shop" not in run
     with sessions() as db:
         saved = db.get(Run, run["id"])
-        job = db.scalar(select(RunCloseJob).where(RunCloseJob.run_id == saved.id))
         assert saved.title == run["title"]
-        assert job.due_at == saved.closes_at
-        assert job.completed_at is None
+        assert saved.status == "accepting"
+        assert saved.closes_at == now[0] + timedelta(minutes=15)
+        assert saved.ended_at is None
 
 
 def test_announcement_requires_a_whole_duration_between_one_and_180_minutes(office):
@@ -122,11 +125,72 @@ def test_due_run_expires_on_api_even_if_worker_is_behind_and_slot_reopens(office
     assert client.get("/api/office/runs/active").json() is None
     with sessions() as db:
         saved = db.get(Run, first.json()["id"])
-        job = db.scalar(select(RunCloseJob).where(RunCloseJob.run_id == saved.id))
         assert saved.status == "cancelled"
-        assert job.completed_at == now[0]
+        assert saved.ended_at == now[0]
     second = client.post("/api/office/runs", json={"duration_minutes": 15}, headers=headers)
     assert second.status_code == 201
+
+
+def close_by_reading(client, sessions, at):
+    assert client.get("/api/office/runs/active").json() is None
+
+
+def close_as_the_worker_does(client, sessions, at):
+    with sessions.begin() as db:
+        close_due_runs(db, at)
+
+
+@pytest.mark.parametrize("close_overdue", [close_by_reading, close_as_the_worker_does])
+def test_unused_overdue_run_ends_at_its_deadline_however_late_it_is_closed(office, close_overdue):
+    client, now, sessions = office
+    assert sign_in(client).status_code == 200
+    headers = {"Origin": "https://testserver", "X-CSRF-Token": csrf(client)}
+    now[0] = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
+    run = client.post("/api/office/runs", json={"duration_minutes": 15}, headers=headers).json()
+
+    now[0] = datetime(2026, 11, 23, 13, 0, tzinfo=UTC)
+    close_overdue(client, sessions, now[0])
+
+    (ended,) = client.get("/api/office/runs/history").json()["runs"]
+    assert ended["id"] == run["id"]
+    assert ended["status"] == "cancelled"
+    assert ended["revision"] == run["revision"] + 1
+    assert datetime.fromisoformat(ended["ended_at"]) == datetime(2026, 11, 23, 10, 15, tzinfo=UTC)
+
+
+def test_ending_a_run_by_an_action_uses_the_time_of_the_action(office):
+    client, now, headers, item, _ = prepare(office)
+    lines = {"lines": [{"item_id": item["id"], "quantity": 1, "coffee_choice": "blend"}]}
+
+    def act(run, action):
+        now[0] += timedelta(seconds=30)
+        response = client.post(
+            f"/api/office/runs/{run['id']}/{action}",
+            headers=headers,
+            json={"revision": run["revision"]},
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    def announce():
+        return client.post(
+            "/api/office/runs", headers=headers, json={"duration_minutes": 15}
+        ).json()
+
+    closed_early = act(client.get("/api/office/runs/active").json(), "close")
+    assert closed_early["status"] == "cancelled"
+    assert closed_early["ended_at"] == closed_early["closes_at"] == now[0].isoformat()
+
+    cancelled = act(announce(), "cancel")
+    assert cancelled["ended_at"] == now[0].isoformat()
+
+    requested = announce()
+    request_path = f"/api/office/runs/{requested['id']}/request"
+    assert client.post(request_path, headers=headers, json=lines).status_code == 201
+    shopping = act(requested, "close")
+    assert shopping["ended_at"] is None
+    collected = act(shopping, "collect")
+    assert collected["ended_at"] == now[0].isoformat()
 
 
 def test_cancel_requires_runner_and_confirmation_action_keeps_record(office):
@@ -202,7 +266,7 @@ def test_any_member_can_announce_and_administrator_can_cancel(office):
         member.close()
 
 
-def test_worker_reclaims_due_job_after_restart_with_postgres_persisted_state(office):
+def test_worker_closes_an_overdue_run_after_a_restart(office):
     client, _, sessions = office
     assert sign_in(client).status_code == 200
     response = client.post(
@@ -210,7 +274,7 @@ def test_worker_reclaims_due_job_after_restart_with_postgres_persisted_state(off
         json={"duration_minutes": 1},
         headers={"Origin": "https://testserver", "X-CSRF-Token": csrf(client)},
     )
-    # A fresh worker process recovers the persisted overdue job from PostgreSQL.
+    # A fresh worker process finds the overdue run from its saved deadline alone.
     database_url = sessions.kw["bind"].url.render_as_string(hide_password=False)
     worker = subprocess.Popen(
         [Path(sys.executable).with_name("office-worker")],
@@ -223,12 +287,12 @@ def test_worker_reclaims_due_job_after_restart_with_postgres_persisted_state(off
         while time.monotonic() < deadline:
             with sessions() as db:
                 saved = db.get(Run, response.json()["id"])
-                job = db.scalar(select(RunCloseJob).where(RunCloseJob.run_id == saved.id))
-                if saved.status == "cancelled" and job.completed_at is not None:
+                if saved.status == "cancelled":
+                    assert saved.ended_at == saved.closes_at
                     break
             time.sleep(0.1)
         else:
-            raise AssertionError("worker did not recover the overdue run job")
+            raise AssertionError("worker did not close the overdue run")
     finally:
         worker.terminate()
         worker.wait(timeout=5)

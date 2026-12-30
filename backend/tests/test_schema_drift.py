@@ -1,5 +1,6 @@
 """The models and the migrations describe the same schema, so neither drifts unnoticed."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ from sqlalchemy import (
 )
 
 from office.database import Base, register_models
+from office.runs.models import RunStatus
 from office.runtime import build_engine
 
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
@@ -112,6 +114,13 @@ def test_migrated_constraint_names_match_models(migrated_engine):
         "migrated database only": sorted(migrated - declared, key=str),
     }
     assert declared == migrated, "Constraint names differ:\n" + pformat(mismatches)
+
+
+def test_run_statuses_match_the_database_rule(migrated_engine):
+    checks = inspect(migrated_engine).get_check_constraints("runs")
+    rule = next(check["sqltext"] for check in checks if check["name"] == "runs_status_known")
+
+    assert set(re.findall(r"'(\w+)'", rule)) == set(RunStatus)
 
 
 # A fresh interpreter, because this test process has already imported every model.

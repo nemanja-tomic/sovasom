@@ -22,7 +22,8 @@ Work through the review's deepening candidates and standards findings as a seque
 2. **Transactions and domain errors** (`transactions-and-domain-errors`, review candidate 2): the session dependency owns commit and rollback and commits before the response is sent, and typed domain errors have one translating handler. See [spec](../transactions-and-domain-errors/spec.md).
    - Closing due runs stays in the request's transaction. The review proposed its own transaction, but that releases the office lock before the request acts on the run, so a run could pass its closing deadline unnoticed.
    - Also carries: validation messages that reach the client, `IntegrityError` mapped by constraint name, Ruff `TRY`, and a fix for menu streams that each hold a database connection.
-3. **Run lifecycle** (review candidate 1): one module owns every Run transition and its side effects.
+3. **Run lifecycle** (`run-lifecycle`, review candidate 1): one module owns every Run transition and its side effects. See [spec](../run-lifecycle/spec.md).
+   - Also carries: removing the `run_close_jobs` table, and `RunStatus` as the first of the parked StrEnum domain values.
 4. **Office access** (review candidate 3): one access module and typed dependency aliases. Includes the review's call to record or change the office-wide `Installation` lock as an ADR.
 5. **Response schemas as the HTTP interface** (review candidate 4): Pydantic response models, OpenAPI export, generated frontend client, one Money type.
 6. **Push delivery category policies** (review candidate 5): delivery engine with per-category policies, one eligibility query.
@@ -37,4 +38,7 @@ Work through the review's deepening candidates and standards findings as a seque
 
 ## Decisions so far
 
-- None yet. Link each spec here as it reaches `Status: done`.
+Link each spec here as it reaches `Status: done`.
+
+- [Run lifecycle](../run-lifecycle/spec.md): every change to a Run goes through `office/runs/lifecycle.py`, and
+  `run_close_jobs` is removed.

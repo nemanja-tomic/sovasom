@@ -61,7 +61,8 @@ scripts = ["scripts", ".pytest_cache/sonar-check-*/scripts"]
 
 [tool.coverage.report]
 include = ["backend/office/*", "scripts/*"]
-include_namespace_packages = true
+# Keep false: true makes every measured process search .claude/ worktrees and .venv.
+include_namespace_packages = false
 
 [tool.ty.src]
 include = ["backend/office", "backend/migrations", "backend/tests", "scripts", "infra"]

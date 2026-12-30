@@ -1,38 +1,19 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated, cast
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from office import constants
 from office.accounts.models import Account, Grant
 from office.accounts.routes import locked_office_member
-from office.database import constraint_errors
 from office.dependencies import Db
-from office.notifications.delivery import enqueue_joined_update, enqueue_new_run
-from office.notifications.models import Delivery
-from office.requests.errors import RequestsClosed
-from office.requests.models import RequestLine, SubmittedRequest
+from office.runs import lifecycle
 from office.runs.details import DELETED_COLLEAGUE, request_rows, retained_requests, shopping_list
-from office.runs.errors import (
-    HistoryCursorIncomplete,
-    HistoryPermissionRequired,
-    RequestLineNotFound,
-    RequestsStillOpen,
-    RunAlreadyActive,
-    RunChanged,
-    RunEnded,
-    RunnerOrAdministratorRequired,
-    RunnerRequired,
-    RunNotFound,
-    UnavailableQuantityTooHigh,
-)
-from office.runs.lifecycle import cancel_active_run, close_due_runs, close_requests
-from office.runs.models import Run, RunCloseJob
+from office.runs.errors import HistoryCursorIncomplete, HistoryPermissionRequired
+from office.runs.models import ACTIVE_STATUSES, ENDED_STATUSES, Run
 
 router = APIRouter(prefix="/api/office/runs")
 
@@ -86,48 +67,9 @@ def serialize_run(run: Run, db: Session):
 
 
 def runner_shopping_list(db, run, actor):
-    if run.status in {"accepting", "shopping"} and actor.id == run.runner_id:
+    if run.status in ACTIVE_STATUSES and actor.id == run.runner_id:
         return shopping_list(request_rows(db, run.id))
     return None
-
-
-def active_runs_query():
-    return select(Run).where(Run.status.in_(["accepting", "shopping"])).order_by(Run.created_at)
-
-
-def generated_title(now):
-    local = now.astimezone(ZoneInfo(constants.OFFICE_TIMEZONE))
-    period = "morning" if local.hour < 12 else "afternoon" if local.hour < 18 else "evening"
-    weekday = (
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-        "Thursday",
-        "Friday",
-        "Saturday",
-        "Sunday",
-    )[local.weekday()]
-    choices = {
-        "morning": [
-            "The Caffeinated Crumb Expedition",
-            "Operation: Pastry Sunrise",
-            "The Early Bird Biscuit Bureau",
-        ],
-        "afternoon": [
-            "The Biscuit Situation",
-            "Operation: Midday Munch",
-            "The Espresso Errand Society",
-        ],
-        "evening": [
-            "The Twilight Tart Patrol",
-            "Operation: Moonlit Muffin",
-            "The Night Owl Nibble Run",
-        ],
-    }
-    # Stable choice per instant means retries never create different preview titles;
-    # only the successfully inserted title is persisted and displayed.
-    index = (local.toordinal() + local.hour + local.minute) % len(choices[period])
-    return f"{weekday} {period} — {choices[period][index]}"
 
 
 @router.post("", status_code=201)
@@ -137,29 +79,7 @@ def announce(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    now = request.app.state.now()
-    close_due_runs(db, now)
-    active = db.scalar(active_runs_query())
-    if active:
-        raise RunAlreadyActive
-    closes_at = now + timedelta(minutes=values.duration_minutes)
-    run = Run(
-        runner_id=actor.id,
-        title=generated_title(now),
-        status="accepting",
-        created_at=now,
-        closes_at=closes_at,
-        duration_minutes=values.duration_minutes,
-        reminders_enabled=closes_at - now > constants.CLOSING_REMINDER_LEAD,
-        request_cards=True,
-    )
-    db.add(run)
-    with constraint_errors({"uq_runs_single_active": RunAlreadyActive}):
-        db.flush()
-    db.add(RunCloseJob(run_id=run.id, due_at=closes_at))
-    enqueue_new_run(db, run, now)
-    db.flush()
-    db.refresh(run)
+    run = lifecycle.announce(db, actor, values.duration_minutes, request.app.state.now())
     return serialize_run(run, db)
 
 
@@ -169,8 +89,7 @@ def active_run(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    close_due_runs(db, request.app.state.now())
-    run = db.scalar(active_runs_query())
+    run = lifecycle.active_run(db, request.app.state.now())
     result = None
     if run:
         result = serialize_run(run, db)
@@ -178,29 +97,6 @@ def active_run(
         if shopping is not None:
             result["shopping"] = shopping
     return result
-
-
-def require_run(db, request, actor, run_id, revision, *, required_status=None, allow_admin=False):
-    # The membership dependency already holds the office lock shared by requests and the worker.
-    now = request.app.state.now()
-    close_due_runs(db, now)
-    run = db.get(Run, run_id)
-    if not run:
-        raise RunNotFound
-    administrator = allow_admin and db.get(Grant, (actor.id, "administrator")) is not None
-    if actor.id != run.runner_id and not administrator:
-        raise RunnerOrAdministratorRequired if allow_admin else RunnerRequired
-    if run.status in {"cancelled", "collected"}:
-        raise RunEnded
-    if run.revision != revision:
-        raise RunChanged
-    if required_status and run.status != required_status:
-        raise RequestsClosed if required_status == "accepting" else RequestsStillOpen
-    return run, now
-
-
-def close_job(db, run_id):
-    return db.scalar(select(RunCloseJob).where(RunCloseJob.run_id == run_id))
 
 
 @router.put("/{run_id}/deadline")
@@ -211,24 +107,9 @@ def change_deadline(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    run, now = require_run(db, request, actor, run_id, values.revision, required_status="accepting")
-    run.reminders_enabled = True
-    run.closes_at = now + timedelta(minutes=values.duration_minutes)
-    run.duration_minutes = values.duration_minutes
-    run.revision += 1
-    close_job(db, run.id).due_at = run.closes_at
-    for delivery in db.scalars(
-        select(Delivery)
-        .where(
-            Delivery.run_id == run.id,
-            Delivery.category == "closing_reminders",
-            Delivery.completed_at.is_(None),
-        )
-        .with_for_update()
-    ):
-        delivery.due_at = max(now, run.closes_at - constants.CLOSING_REMINDER_LEAD)
-        delivery.expires_at = run.closes_at
-    enqueue_joined_update(db, run, now, "deadline", actor.id)
+    run = lifecycle.change_deadline(
+        db, run_id, actor, values.revision, values.duration_minutes, request.app.state.now()
+    )
     return serialize_run(run, db)
 
 
@@ -240,12 +121,7 @@ def close_run(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    run, now = require_run(db, request, actor, run_id, values.revision, required_status="accepting")
-    run.closes_at = now
-    close_requests(db, run, now)
-    close_job(db, run.id).completed_at = now
-    if run.status == "shopping":
-        enqueue_joined_update(db, run, now, "closed", actor.id)
+    run = lifecycle.close_early(db, run_id, actor, values.revision, request.app.state.now())
     return serialize_run(run, db)
 
 
@@ -257,11 +133,7 @@ def collect_run(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    run, now = require_run(db, request, actor, run_id, values.revision, required_status="shopping")
-    run.status = "collected"
-    run.ended_at = now
-    run.revision += 1
-    enqueue_joined_update(db, run, now, "collected", actor.id)
+    run = lifecycle.collect(db, run_id, actor, values.revision, request.app.state.now())
     return serialize_run(run, db)
 
 
@@ -275,22 +147,16 @@ def record_unavailable_quantity(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    run, _ = require_run(db, request, actor, run_id, values.revision, required_status="shopping")
-    line = db.scalar(
-        select(RequestLine)
-        .join(SubmittedRequest, SubmittedRequest.id == RequestLine.request_id)
-        .where(
-            RequestLine.id == line_id,
-            SubmittedRequest.id == request_id,
-            SubmittedRequest.run_id == run.id,
-        )
+    run = lifecycle.record_unavailable(
+        db,
+        run_id,
+        request_id,
+        line_id,
+        actor,
+        values.revision,
+        values.quantity,
+        request.app.state.now(),
     )
-    if not line:
-        raise RequestLineNotFound
-    if values.quantity > line.quantity:
-        raise UnavailableQuantityTooHigh
-    line.unavailable_quantity = values.quantity
-    run.revision += 1
     result = serialize_run(run, db)
     result["shopping"] = runner_shopping_list(db, run, actor)
     return result
@@ -304,8 +170,9 @@ def cancel_run(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    run, now = require_run(db, request, actor, run_id, values.revision, allow_admin=True)
-    cancel_active_run(db, run, now, values.reason, actor.id)
+    run = lifecycle.cancel(
+        db, run_id, actor, values.revision, values.reason, request.app.state.now()
+    )
     return serialize_run(run, db)
 
 
@@ -320,7 +187,7 @@ def history(
         raise HistoryPermissionRequired
     if (before_ended_at is None) != (before_id is None):
         raise HistoryCursorIncomplete
-    query = select(Run).where(Run.status.in_(["collected", "cancelled"]), Run.ended_at.is_not(None))
+    query = select(Run).where(Run.status.in_(ENDED_STATUSES), Run.ended_at.is_not(None))
     if before_ended_at is not None and before_id is not None:
         query = query.where(
             or_(
@@ -346,11 +213,8 @@ def run_detail(
     actor: Annotated[Account, Depends(locked_office_member)],
     db: Db,
 ):
-    close_due_runs(db, request.app.state.now())
-    run = db.get(Run, run_id)
-    if not run:
-        raise RunNotFound
-    terminal = run.status in {"collected", "cancelled"}
+    run = lifecycle.get_run(db, run_id, request.app.state.now())
+    terminal = run.status in ENDED_STATUSES
     administrator = db.get(Grant, (actor.id, "administrator")) is not None
     rows = (
         list(request_rows(db, run.id, account_id=None if administrator else actor.id))
