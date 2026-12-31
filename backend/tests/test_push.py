@@ -1,4 +1,9 @@
-from conftest import assert_rejected, sign_in
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Event
+
+import pytest
+from conftest import assert_rejected, headers_for, sign_in, wait_for_blocked_request
 
 
 def test_notification_categories_are_account_wide_and_session_owned(office):
@@ -180,8 +185,6 @@ def test_retries_stop_after_useful_ttl_and_recover_abandoned_claim(office):
     def crash(*args):
         raise KeyboardInterrupt()
 
-    import pytest
-
     with pytest.raises(KeyboardInterrupt):
         deliver_pending(sessions, now[0], crash)
     deliver_pending(sessions, now[0], lambda *args: attempts.append(args) or 503)
@@ -222,6 +225,36 @@ def test_session_logout_suppresses_existing_work(office):
     attempts = []
     deliver_pending(sessions, now[0], lambda *args: attempts.append(args) or 201)
     assert attempts == []
+
+
+@pytest.mark.parametrize("change", ["remove", "reset-credentials"])
+def test_queued_push_is_not_sent_after_an_administrator_ends_access(office, change):
+    from office.notifications.delivery import deliver_pending
+
+    runner, recipient, now, sessions = subscribed_office(office)
+    account_id = recipient.get("/api/auth/session").json()["account"]["id"]
+    assert post(runner, "/api/office/runs", {"duration_minutes": 15}).is_success
+    assert post(runner, f"/api/office/colleagues/{account_id}/{change}", {}).is_success
+    attempts = []
+    deliver_pending(sessions, now[0], lambda *args: attempts.append(args) or 201)
+    assert attempts == []
+
+
+@pytest.mark.parametrize(("seconds_left", "sent"), [(1, 1), (0, 0)])
+def test_queued_push_is_not_sent_once_the_sign_in_has_expired(office, seconds_left, sent):
+    from datetime import timedelta
+
+    from office.notifications.delivery import deliver_pending
+
+    runner, _recipient, now, sessions = subscribed_office(office)
+    expires_at = now[0] + timedelta(days=30)
+    now[0] = expires_at - timedelta(minutes=1)
+    assert sign_in(runner).is_success
+    assert post(runner, "/api/office/runs", {"duration_minutes": 15}).is_success
+    now[0] = expires_at - timedelta(seconds=seconds_left)
+    attempts = []
+    deliver_pending(sessions, now[0], lambda *args: attempts.append(args) or 201)
+    assert len(attempts) == sent
 
 
 def test_outbox_failure_rolls_back_announcement(office):
@@ -318,3 +351,195 @@ def test_failed_push_status_is_logged(office, json_logs):
     assert failure["status"] == 503
     assert failure["category"] == "new_runs"
     assert "error" not in failure
+
+
+@contextmanager
+def push_being_sent(sessions, now, status=201):
+    """Run the block while a worker waits for the push service, which then answers `status`."""
+    from office.notifications.delivery import deliver_pending
+
+    sending, answer, answered_in_time = Event(), Event(), []
+
+    def transport(*args):
+        sending.set()
+        answered_in_time.append(answer.wait(timeout=10))
+        return status
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(deliver_pending, sessions, now[0], transport)
+        try:
+            assert sending.wait(timeout=10)
+            yield
+        finally:
+            answer.set()
+        worker.result(timeout=10)
+    # Anything in the block that waited for the worker finished only after the wait timed out.
+    assert answered_in_time == [True]
+
+
+def test_a_request_is_saved_while_a_push_is_being_sent(office):
+    from office.notifications.delivery import deliver_pending
+
+    runner, recipient, now, sessions = subscribed_office(office)
+    item = post(
+        runner,
+        "/api/office/menus/bakery/items",
+        {"name": "Synthetic bread", "kind": "other", "price": "100.00"},
+    ).json()
+    run = post(runner, "/api/office/runs", {"duration_minutes": 15}).json()
+    with push_being_sent(sessions, now):
+        saved = post(
+            recipient,
+            f"/api/office/runs/{run['id']}/request",
+            {"lines": [{"item_id": item["id"], "quantity": 1}]},
+        )
+        assert saved.status_code == 201
+    sent_again = []
+    deliver_pending(sessions, now[0], lambda *args: sent_again.append(args) or 201)
+    assert sent_again == []
+
+
+def test_sending_holds_no_connection_and_everything_decided_is_already_saved(office):
+    from datetime import timedelta
+
+    from sqlalchemy import select, update
+
+    from office.notifications.delivery import deliver_pending
+    from office.notifications.models import Delivery
+
+    runner, _recipient, now, sessions = subscribed_office(office)
+    run = post(runner, "/api/office/runs", {"duration_minutes": 15}).json()
+    deliver_pending(sessions, now[0], lambda *args: 201)
+    now[0] += timedelta(minutes=13)
+    deliver_pending(sessions, now[0], lambda *args: 503)
+    reminder = Delivery.category == "closing_reminders"
+    with sessions.begin() as db:
+        db.execute(update(Delivery).where(reminder).values(expires_at=now[0]))
+    now[0] += timedelta(seconds=30)
+
+    with push_being_sent(sessions, now):
+        connections = sessions.kw["bind"].pool.checkedout()
+        with sessions() as db:
+            saved = db.scalar(select(Delivery).where(reminder))
+    assert connections == 0
+    assert saved.expires_at.isoformat() == run["closes_at"].replace("Z", "+00:00")
+    assert saved.due_at == now[0] + timedelta(minutes=1)
+    assert saved.attempts == 2
+
+
+@pytest.mark.parametrize("status", [201, 410, 503])
+@pytest.mark.parametrize("change", ["sign-out", "disable-device", "delete-account"])
+def test_access_that_ends_while_a_push_is_being_sent(office, json_logs, change, status):
+    from datetime import timedelta
+
+    from office.notifications.delivery import deliver_pending
+
+    runner, recipient, now, sessions = subscribed_office(office)
+    account_id = recipient.get("/api/auth/session").json()["account"]["id"]
+    assert post(runner, "/api/office/runs", {"duration_minutes": 15}).is_success
+    with push_being_sent(sessions, now, status):
+        if change == "sign-out":
+            ended = post(recipient, "/api/auth/logout")
+        elif change == "disable-device":
+            ended = recipient.delete("/api/notifications/device", headers=headers_for(recipient))
+        else:
+            ended = post(
+                runner,
+                f"/api/office/colleagues/{account_id}/delete",
+                {"request_confirmed": True},
+            )
+        assert ended.status_code == 204
+    assert len(json_logs.events("push failed")) == (status != 201)
+
+    now[0] += timedelta(minutes=2)
+    sent_again = []
+    deliver_pending(sessions, now[0], lambda *args: sent_again.append(args) or 201)
+    assert sent_again == []
+
+
+def test_an_account_is_deleted_while_an_expired_subscription_is_being_removed(office):
+    """Both delete the subscription and its delivery, but in a different order.
+
+    The test holds the subscription until the deletion and the worker have both started. If the
+    worker didn't wait for the office lock, the two would then block each other.
+    """
+    from sqlalchemy import select
+
+    from office.notifications.delivery import deliver_pending
+    from office.notifications.models import Subscription
+
+    runner, recipient, now, sessions = subscribed_office(office)
+    account_id = recipient.get("/api/auth/session").json()["account"]["id"]
+    assert post(runner, "/api/office/runs", {"duration_minutes": 15}).is_success
+    sending, expired = Event(), Event()
+
+    def transport(*args):
+        sending.set()
+        return 410 if expired.wait(timeout=10) else 503
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        worker = pool.submit(deliver_pending, sessions, now[0], transport)
+        assert sending.wait(timeout=10)
+        with sessions.begin() as db:
+            db.scalars(select(Subscription).with_for_update()).one()
+            deletion = pool.submit(
+                post,
+                runner,
+                f"/api/office/colleagues/{account_id}/delete",
+                {"request_confirmed": True},
+            )
+            wait_for_blocked_request(sessions)
+            expired.set()
+            wait_for_blocked_request(sessions, count=2)
+        assert deletion.result(timeout=10).status_code == 204
+        worker.result(timeout=10)
+    assert recipient.get("/api/auth/session").status_code == 401
+
+
+@pytest.mark.parametrize("late_status", [201, 410, 503])
+@pytest.mark.parametrize(("newer_status", "retries"), [(201, 0), (503, 1)])
+def test_a_late_result_is_not_saved_over_a_newer_claim(office, late_status, newer_status, retries):
+    from datetime import timedelta
+
+    from office.notifications.delivery import deliver_pending
+
+    runner, recipient, now, sessions = subscribed_office(office)
+    assert post(runner, "/api/office/runs", {"duration_minutes": 15}).is_success
+    newer = []
+    with push_being_sent(sessions, now, late_status):
+        now[0] += timedelta(seconds=61)
+        deliver_pending(sessions, now[0], lambda *args: newer.append(args) or newer_status)
+    assert len(newer) == 1
+    assert recipient.get("/api/notifications").json()["device_enabled"] is True
+
+    retried = []
+    # The second failure postpones the next attempt by 20 seconds.
+    now[0] += timedelta(seconds=19)
+    deliver_pending(sessions, now[0], lambda *args: retried.append(args) or 201)
+    assert retried == []
+    now[0] += timedelta(seconds=1)
+    deliver_pending(sessions, now[0], lambda *args: retried.append(args) or 201)
+    assert len(retried) == retries
+
+
+def test_waiting_for_the_office_lock_does_not_shorten_the_claim(office):
+    from datetime import timedelta
+
+    from office.notifications.delivery import deliver_pending
+
+    runner, _recipient, now, sessions = subscribed_office(office)
+    assert post(runner, "/api/office/runs", {"duration_minutes": 15}).is_success
+    claimed_at, checked_at = now[0], now[0] + timedelta(seconds=55)
+    instants = iter([claimed_at, checked_at])
+    duplicates = []
+
+    def transport(*args):
+        deliver_pending(
+            sessions,
+            checked_at + timedelta(seconds=10),
+            lambda *args: duplicates.append(args) or 201,
+        )
+        return 201
+
+    deliver_pending(sessions, claimed_at, transport, limit=1, clock=lambda: next(instants))
+    assert duplicates == []

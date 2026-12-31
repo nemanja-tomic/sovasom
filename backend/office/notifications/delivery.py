@@ -3,14 +3,17 @@
 import json
 import logging
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, cast
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session, sessionmaker
 
 from office import constants
-from office.accounts.models import Account, Installation, LoginSession, Membership
+from office.accounts.access import has_office_access, take_office_lock
+from office.accounts.models import Account, LoginSession
 from office.notifications.models import ClosingReminder, Delivery, Preferences, Subscription
 from office.requests.models import SubmittedRequest
 from office.runs.models import Run, RunStatus
@@ -24,21 +27,38 @@ class PushResponse(Protocol):
     status_code: int
 
 
-def eligible(db, subscription, now, category="new_runs"):
-    session = db.get(LoginSession, subscription.session_hash)
-    if not session or session.revoked_at or session.expires_at <= now:
+@dataclass(frozen=True)
+class Target:
+    """The device a push goes to, copied from its `Subscription`."""
+
+    id: uuid.UUID
+    endpoint: str
+    p256dh: str
+    auth: str
+
+
+@dataclass(frozen=True)
+class Push:
+    """A checked delivery, copied so that sending it needs no database connection."""
+
+    delivery_id: uuid.UUID
+    claim: uuid.UUID
+    category: str
+    attempt: int
+    expires_at: datetime
+    target: Target
+    payload: dict[str, str]
+
+
+def eligible(
+    db: Session, subscription: Subscription, now: datetime, category: str = "new_runs"
+) -> bool:
+    """Whether the device's owner has office access and wants messages of this category."""
+    if not has_office_access(db, subscription.session_hash, now):
         return False
-    account = db.get(Account, session.account_id)
-    member = db.get(Membership, session.account_id)
+    session = db.get_one(LoginSession, subscription.session_hash)
     preferences = db.get(Preferences, session.account_id)
-    return bool(
-        account
-        and account.enabled
-        and not account.temporary_password_expires_at
-        and member
-        and member.active
-        and (not preferences or getattr(preferences, category))
-    )
+    return not preferences or getattr(preferences, category)
 
 
 def enqueue_new_run(db, run, now):
@@ -112,7 +132,7 @@ def reconcile_reminders(sessions, now):
     subscription removal and extension, while per-device jobs retain leased retries.
     """
     with sessions.begin() as db:
-        db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
+        take_office_lock(db)
         for job in db.scalars(
             select(Delivery)
             .where(
@@ -164,7 +184,11 @@ def reconcile_reminders(sessions, now):
 
 
 def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa: C901
-    """Claim durably before I/O; abandoned claims become available after the retry delay."""
+    """Claim and check each due delivery, send it without the office lock, then save the result.
+
+    Everything is saved before sending. An abandoned claim becomes available after the retry delay.
+    See docs/reference/notifications.md.
+    """
     reconcile_reminders(sessions, now)
     for _ in range(limit):
         if clock is not None:
@@ -189,9 +213,9 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
             db.commit()
         with sessions() as db:
             # Same authorization serialization as announcement, preferences and revocation.
-            db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
-            job = db.get(Delivery, job_id, with_for_update=True)
-            if job is None or job.claim != claim or job.completed_at:
+            take_office_lock(db)
+            job = claimed_delivery(db, job_id, claim)
+            if job is None:
                 continue
             if clock is not None:
                 now = clock()
@@ -272,7 +296,7 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
                     title="Requests closing soon", body=run.title, tag=f"closing-reminder-{run.id}"
                 )
             elif job.category == "joined_updates":
-                titles = {
+                titles: dict[str | None, str] = {
                     "deadline": "Closing deadline changed",
                     "closed": "Requests closed early",
                     "collected": "Items collected",
@@ -298,32 +322,74 @@ def deliver_pending(sessions, now, transport, *, limit=50, clock=None):  # noqa:
                     )
                     if unavailable:
                         payload["body"] = "Some items were unavailable"
-            status = dispatch(transport, job, subscription, payload, now)
-            if status in (404, 410):
-                db.delete(subscription)
-            elif (
-                200 <= status < 300
-                or (400 <= status < 500 and status != 429)
-                or job.attempts >= constants.MAX_DELIVERY_ATTEMPTS
-            ):
-                job.completed_at = now
-            else:
-                backoff = constants.DELIVERY_BACKOFF_BASE * 2**job.attempts
-                job.due_at = min(job.expires_at, now + backoff)
+            # The wait for the lock used up part of the claim. Sending gets the full time again.
+            job.due_at = now + constants.DELIVERY_RETRY_DELAY
+            push = Push(
+                delivery_id=job.id,
+                claim=claim,
+                category=job.category,
+                attempt=job.attempts,
+                expires_at=job.expires_at,
+                target=Target(
+                    id=subscription.id,
+                    endpoint=subscription.endpoint,
+                    p256dh=subscription.p256dh,
+                    auth=subscription.auth,
+                ),
+                payload=payload,
+            )
             db.commit()
+        save_result(sessions, push, dispatch(transport, push, now), now)
 
 
-def dispatch(transport, job, subscription, payload, now) -> int:
-    """Send one push for the rest of the job's useful life; return the push service's status.
+def claimed_delivery(db: Session, delivery_id: uuid.UUID, claim: uuid.UUID) -> Delivery | None:
+    """Lock and return the delivery, or None if it is gone, completed or has another claim."""
+    job = db.get(Delivery, delivery_id, with_for_update=True)
+    if job is None or job.claim != claim or job.completed_at:
+        return None
+    return job
+
+
+def save_result(
+    sessions: sessionmaker[Session], push: Push, status: int, sent_at: datetime
+) -> None:
+    """Save the push service's answer, unless the delivery is gone or no longer this worker's.
+
+    Deleting an account locks the same rows in another order, so this takes the office lock too.
+    """
+    with sessions.begin() as db:
+        take_office_lock(db)
+        job = claimed_delivery(db, push.delivery_id, push.claim)
+        if job is None:
+            return
+        if status in (404, 410):
+            db.execute(delete(Subscription).where(Subscription.id == push.target.id))
+        elif (
+            200 <= status < 300
+            or (400 <= status < 500 and status != 429)
+            or push.attempt >= constants.MAX_DELIVERY_ATTEMPTS
+        ):
+            job.completed_at = sent_at
+        else:
+            backoff = constants.DELIVERY_BACKOFF_BASE * 2**push.attempt
+            job.due_at = min(job.expires_at, sent_at + backoff)
+
+
+def dispatch(transport: Callable[..., int], push: Push, now: datetime) -> int:
+    """Send one push for the rest of its useful life; return the push service's status.
 
     A transport error counts as status 503. Any failure is logged with the delivery ID,
     category and status or exception class only: an exception's text can hold the endpoint URL,
     so neither it nor the payload is logged.
     """
-    ttl = max(1, int((job.expires_at - now).total_seconds()))
-    fields = {"delivery_id": job.id, "category": job.category, "attempt": job.attempts}
+    ttl = max(1, int((push.expires_at - now).total_seconds()))
+    fields = {
+        "delivery_id": push.delivery_id,
+        "category": push.category,
+        "attempt": push.attempt,
+    }
     try:
-        status = transport(subscription, payload, ttl)
+        status = transport(push.target, push.payload, ttl)
     except Exception as error:  # noqa: BLE001 - retry as 503; the text can hold the endpoint
         logger.warning("push failed", extra={**fields, "error": type(error).__name__})
         return 503
@@ -336,7 +402,7 @@ class WebPushTransport:
     def __init__(self, settings):
         self.settings = settings
 
-    def __call__(self, subscription, payload, ttl):
+    def __call__(self, target: Target, payload: dict[str, str], ttl: int) -> int:
         from pywebpush import WebPushException, webpush
 
         if not self.settings.vapid_private_key or not self.settings.vapid_subject:
@@ -347,8 +413,8 @@ class WebPushTransport:
         try:
             response = webpush(
                 subscription_info={
-                    "endpoint": subscription.endpoint,
-                    "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
+                    "endpoint": target.endpoint,
+                    "keys": {"p256dh": target.p256dh, "auth": target.auth},
                 },
                 data=json.dumps(payload),
                 ttl=ttl,

@@ -132,8 +132,12 @@ a route doesn't call `close_due_runs`. It reads the run with `active_run`, `get_
 `require_open_run`, and the [runs reference](runs.md#reading-a-run) says when to use which. Run
 history and reading one's own request don't close overdue runs.
 
-`close_due_runs` takes the office lock, which is held until that transaction ends, so nothing changes
-between closing due runs and acting on one.
+`close_due_runs` takes the office lock only when a run is due, so other reads don't wait for changes.
+[Closing at the deadline](runs.md#closing-at-the-deadline) describes the steps, and
+[ADR 0002](../../adr/0002-one-office-lock.md) the reasons. A request that changes something already
+holds the lock from its [access check](access.md#the-names-that-take-the-office-lock). A transaction
+that takes the lock holds it until it ends, so nothing changes between closing due runs and acting on
+one.
 
 If the request then fails, the closing is undone with it. For example, a runner extends the deadline
 of a run that has just fallen due. The request closes the run, rejects the change with a 409, and
@@ -159,9 +163,21 @@ with a limit of 15.
 
 #### Outside a request
 
-The worker's `close due runs` step opens its own `sessions.begin()`. Push delivery in
-`office/notifications/delivery.py` commits explicitly, because it must save its claim on a delivery
-before it calls the push service. The `office-*` commands open their own sessions too.
+The worker's `close due runs` step opens its own `sessions.begin()`. The `office-*` commands open
+their own sessions too.
+
+Push delivery in `office/notifications/delivery.py` uses several short transactions for each message,
+because no transaction may stay open while it waits for the push service. The first one saves the
+worker's claim on the delivery. Three steps follow:
+
+1. A transaction takes the office lock, checks the message, saves what it decided and commits.
+2. The message is sent, with no transaction and no database connection. Sending uses values copied
+   in step 1, not database objects.
+3. A new transaction takes the office lock and saves the result, if the delivery still exists, is not
+   completed and has the same claim.
+
+Someone who signs out just before step 2 may still get that message. See
+[sending a message](../notifications.md#sending-a-message) for the details.
 
 ### Streaming endpoints
 
@@ -178,15 +194,19 @@ The app has 15 database connections (SQLAlchemy's default pool: 5, plus 10 overf
 request scope about 15 open screens would block everyone else. Function scope on the access check
 alone doesn't prevent that, because the session keeps its own scope.
 
-Instead, check access in a plain dependency, one that returns rather than yields. It opens its own
-session with `request.app.state.sessions()`, calls the existing access checks and closes the session
-on return, before the first event is sent. Return plain values from it, not database objects. A
-rejected visitor still gets the normal error status, because the stream has not started. While
-streaming, open a short session for each database read and close it before waiting.
+Instead, check access in a plain dependency, one that returns rather than yields. It takes the
+[`Clock`](tooling.md#use-annotated-for-fastapi-dependencies), opens its own session with
+`request.app.state.sessions()`, calls `require_office_access` from the
+[access rules](access.md#the-rules) and closes the session on return, before the first event is sent.
+Return plain values from it, not database objects. A rejected visitor still gets the normal error
+status, because the stream has not started. While streaming, open a short session for each database
+read and close it before waiting.
 
-`/api/office/menus/events` works this way: `stream_session` in `office/menus/routes.py` checks
-access, and `read_state` opens a session for each menu check. `backend/tests/test_menu_stream.py`
-opens several streams and fails if they keep connections checked out between checks.
+`/api/office/menus/events` works this way. `stream_session` in `office/menus/routes.py` checks access
+with `require_office_access` before the stream starts. Then `read_state` opens a session for each
+menu check and calls `has_office_access` first. The stream ends when that returns `False`.
+`backend/tests/test_menu_stream.py` opens several streams and fails if they keep connections checked
+out between checks.
 
 ## Decisions
 
@@ -220,9 +240,9 @@ still stops when menu streams open while requests hold every connection.
 
 ### Close due runs in the request's transaction
 
-**Reason:** The office lock is held from closing due runs until the request is saved, so the exact
-deadline is respected. Undoing the closing when the request fails loses nothing, because it is worked
-out again from `closes_at`.
+**Reason:** A request that changes something holds the office lock from before it closes due runs
+until it is saved, so the exact deadline is respected. Undoing the closing when the request fails
+loses nothing, because it is worked out again from `closes_at`.
 
 **Rejected:** A separate transaction that closes due runs first. It releases the office lock between
 closing due runs and acting on the run. A run can pass its closing deadline in that gap and still look

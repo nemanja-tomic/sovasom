@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from enum import StrEnum
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
@@ -27,6 +28,11 @@ class Membership(Base):
         ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
     )
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Role(StrEnum):
+    ADMINISTRATOR = "administrator"
+    MENU_MAINTAINER = "menu_maintainer"
 
 
 class Grant(Base):

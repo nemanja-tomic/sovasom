@@ -29,10 +29,6 @@ class OfficeAccessEnded(Forbidden):
     message = "Your office access is no longer available."
 
 
-class OfficeAccessUnavailable(Forbidden):
-    message = "Office access unavailable."
-
-
 class PasswordUnchanged(Invalid):
     message = "Choose a different new password."
 

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from office.config import Settings
 from office.logs import configure_logging
+from office.notifications.delivery import Target
 from office.worker_loop import serve
 
 
@@ -19,12 +20,10 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
-    def record(subscription, payload, ttl):
+    def record(target: Target, payload: dict[str, str], ttl: int) -> int:
         with args.output.open("a") as output:
             output.write(
-                json.dumps(
-                    {"subscription_id": str(subscription.id), "payload": payload, "ttl": ttl}
-                )
+                json.dumps({"subscription_id": str(target.id), "payload": payload, "ttl": ttl})
                 + "\n"
             )
         return 201

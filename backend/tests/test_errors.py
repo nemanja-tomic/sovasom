@@ -56,7 +56,6 @@ CODES = [
     "menu_maintainer_required",
     "notifications_not_configured",
     "office_access_ended",
-    "office_access_unavailable",
     "password_unchanged",
     "personal_password_required",
     "request_already_submitted",

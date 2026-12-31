@@ -9,8 +9,10 @@ from sqlalchemy import text
 
 from office.accounts.colleagues import membership_router
 from office.accounts.colleagues import router as colleagues_router
+from office.accounts.cookies import CSRF_COOKIE
 from office.accounts.errors import CsrfRejected
-from office.accounts.routes import CSRF_COOKIE, router
+from office.accounts.routes import router
+from office.clock import ClockFunction
 from office.config import Settings
 from office.dependencies import Db
 from office.error_responses import domain_error_response, invalid_input_response
@@ -27,7 +29,7 @@ from office.runtime import open_sessions
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None, clock=None) -> FastAPI:
+def create_app(settings: Settings | None = None, clock: ClockFunction | None = None) -> FastAPI:
     settings = settings or Settings()
 
     @asynccontextmanager

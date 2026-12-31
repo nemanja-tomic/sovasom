@@ -2,14 +2,13 @@ from datetime import datetime
 from typing import Annotated, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from office.accounts.models import Account, Grant
-from office.accounts.routes import locked_office_member
-from office.dependencies import Db
+from office.accounts.models import Account, Role
+from office.dependencies import Clock, Db, LockedMember, OfficeMember
 from office.runs import lifecycle
 from office.runs.details import DELETED_COLLEAGUE, request_rows, retained_requests, shopping_list
 from office.runs.errors import HistoryCursorIncomplete, HistoryPermissionRequired
@@ -67,6 +66,9 @@ def serialize_run(run: Run, db: Session):
 
 
 def runner_shopping_list(db, run, actor):
+    # Load the run before its list. A read doesn't take the office lock, so a change can land in
+    # between. The runner then has an old revision with a newer list, and an action with that
+    # revision is refused. In the other order, an outdated list would have the current revision.
     if run.status in ACTIVE_STATUSES and actor.id == run.runner_id:
         return shopping_list(request_rows(db, run.id))
     return None
@@ -75,21 +77,21 @@ def runner_shopping_list(db, run, actor):
 @router.post("", status_code=201)
 def announce(
     values: Announcement,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
-    run = lifecycle.announce(db, actor, values.duration_minutes, request.app.state.now())
+    run = lifecycle.announce(db, actor, values.duration_minutes, clock())
     return serialize_run(run, db)
 
 
 @router.get("/active")
 def active_run(
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: OfficeMember,
     db: Db,
 ):
-    run = lifecycle.active_run(db, request.app.state.now())
+    run = lifecycle.active_run(db, clock(), clock=clock)
     result = None
     if run:
         result = serialize_run(run, db)
@@ -103,12 +105,12 @@ def active_run(
 def change_deadline(
     run_id: UUID,
     values: DeadlineChange,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
     run = lifecycle.change_deadline(
-        db, run_id, actor, values.revision, values.duration_minutes, request.app.state.now()
+        db, run_id, actor, values.revision, values.duration_minutes, clock()
     )
     return serialize_run(run, db)
 
@@ -117,11 +119,11 @@ def change_deadline(
 def close_run(
     run_id: UUID,
     values: RunRevision,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
-    run = lifecycle.close_early(db, run_id, actor, values.revision, request.app.state.now())
+    run = lifecycle.close_early(db, run_id, actor, values.revision, clock())
     return serialize_run(run, db)
 
 
@@ -129,11 +131,11 @@ def close_run(
 def collect_run(
     run_id: UUID,
     values: RunRevision,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
-    run = lifecycle.collect(db, run_id, actor, values.revision, request.app.state.now())
+    run = lifecycle.collect(db, run_id, actor, values.revision, clock())
     return serialize_run(run, db)
 
 
@@ -143,8 +145,8 @@ def record_unavailable_quantity(
     request_id: UUID,
     line_id: UUID,
     values: UnavailableOutcome,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
     run = lifecycle.record_unavailable(
@@ -155,7 +157,7 @@ def record_unavailable_quantity(
         actor,
         values.revision,
         values.quantity,
-        request.app.state.now(),
+        clock(),
     )
     result = serialize_run(run, db)
     result["shopping"] = runner_shopping_list(db, run, actor)
@@ -166,24 +168,22 @@ def record_unavailable_quantity(
 def cancel_run(
     run_id: UUID,
     values: Cancellation,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
-    run = lifecycle.cancel(
-        db, run_id, actor, values.revision, values.reason, request.app.state.now()
-    )
+    run = lifecycle.cancel(db, run_id, actor, values.revision, values.reason, clock())
     return serialize_run(run, db)
 
 
 @router.get("/history")
 def history(
-    actor: Annotated[Account, Depends(locked_office_member)],
+    actor: OfficeMember,
     db: Db,
     before_ended_at: Annotated[datetime | None, Query()] = None,
     before_id: Annotated[UUID | None, Query()] = None,
 ):
-    if db.get(Grant, (actor.id, "administrator")) is None:
+    if Role.ADMINISTRATOR not in actor.roles:
         raise HistoryPermissionRequired
     if (before_ended_at is None) != (before_id is None):
         raise HistoryCursorIncomplete
@@ -209,13 +209,13 @@ def history(
 @router.get("/{run_id}")
 def run_detail(
     run_id: UUID,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: OfficeMember,
     db: Db,
 ):
-    run = lifecycle.get_run(db, run_id, request.app.state.now())
+    run = lifecycle.get_run(db, run_id, clock(), clock=clock)
     terminal = run.status in ENDED_STATUSES
-    administrator = db.get(Grant, (actor.id, "administrator")) is not None
+    administrator = Role.ADMINISTRATOR in actor.roles
     rows = (
         list(request_rows(db, run.id, account_id=None if administrator else actor.id))
         if terminal

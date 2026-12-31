@@ -123,11 +123,16 @@ delay the check that the backend refactors need first.
 
 ### Use `Annotated` for FastAPI dependencies
 
-**Reason:** `Annotated[Account, Depends(office_member)]` declares the real parameter type for type
-checkers and keeps the function call out of the default value. All route modules now use it, so
-`B008` (function call in a default argument) needs no exception. For the database session, use the
-`Db` alias from `office/dependencies.py`. It also sets the scope that
-[commits before the response](database.md#saving-a-requests-changes).
+**Reason:** `Annotated[Member, Depends(office_member)]` declares the real parameter type for type
+checkers and keeps the function call out of the default value. Routes use the [names for access
+checks](access.md#what-a-route-declares), such as `OfficeMember`, which are defined this way. All
+route modules now use it, so `B008` (function call in a default argument) needs no exception. For
+the database session, use the `Db` alias from `office/dependencies.py`. It also sets the scope that
+[commits before the response](database.md#saving-a-requests-changes). The same file has `Clock` and
+`AppSettings`, which routes use instead of `request.app.state`. `Clock` gives the route the function
+that returns the time, so that the route can read it after it holds the office lock. Functions that
+receive it from a route use the type `ClockFunction` from `office/clock.py`, which doesn't import
+FastAPI.
 
 **Rejected:** Keeping `= Depends(...)` defaults with a per-file `B008` ignore.
 

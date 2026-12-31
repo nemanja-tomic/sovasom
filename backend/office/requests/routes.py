@@ -2,13 +2,11 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from office.accounts.models import Account
-from office.accounts.routes import locked_office_member, office_member
-from office.dependencies import Db
+from office.dependencies import Clock, Db, LockedMember, OfficeMember
 from office.menus.models import MenuItem
 from office.requests.errors import (
     CoffeeChoiceMismatch,
@@ -131,7 +129,7 @@ def add_line(db, saved, line, position):
 @router.get("/{run_id}/request")
 def read_request(
     run_id: UUID,
-    actor: Annotated[Account, Depends(office_member)],
+    actor: OfficeMember,
     db: Db,
 ):
     return load_request_summary(db, run_id, actor.id)
@@ -141,11 +139,11 @@ def read_request(
 def submit(
     run_id: UUID,
     values: Submission,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
-    require_open_run(db, run_id, request.app.state.now())
+    require_open_run(db, run_id, clock())
     if own_request(db, run_id, actor.id):
         raise RequestAlreadySubmitted
     saved = SubmittedRequest(run_id=run_id, account_id=actor.id)
@@ -161,11 +159,11 @@ def edit(
     run_id: UUID,
     request_id: UUID,
     values: Edit,
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
-    require_open_run(db, run_id, request.app.state.now())
+    require_open_run(db, run_id, clock())
     saved = require_current_request(db, run_id, actor.id, request_id, values.revision)
     remaining = {
         row.id: (row, item)
@@ -199,10 +197,10 @@ def withdraw(
     run_id: UUID,
     request_id: UUID,
     revision: Annotated[int, Query(ge=1)],
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
-    require_open_run(db, run_id, request.app.state.now())
+    require_open_run(db, run_id, clock())
     saved = require_current_request(db, run_id, actor.id, request_id, revision)
     withdraw_request(db, saved)

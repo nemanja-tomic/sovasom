@@ -7,8 +7,8 @@ from uuid import uuid4
 import pytest
 from conftest import BOOTSTRAP
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
 
+from office.accounts.access import require_office_access
 from office.accounts.models import Account, LoginSession, Membership
 from office.menus.models import MenuItem
 from office.notifications.models import Delivery, Subscription
@@ -27,24 +27,11 @@ from office.runs.errors import (
     UnavailableQuantityTooHigh,
 )
 from office.runs.models import Run, RunStatus
-from office.runtime import build_engine
 
 NOW = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
 LATER = NOW + timedelta(minutes=5)
 DURATION = 15
 JUST_BEFORE = timedelta(microseconds=-1)
-
-
-@pytest.fixture
-def db(database_server, office_template):
-    """A session on an office with one administrator; what a test changes is never committed."""
-    create, drop = database_server
-    name, url = create(office_template)
-    engine = build_engine(url)
-    with Session(engine) as session:
-        yield session
-    engine.dispose()
-    drop(name)
 
 
 @pytest.fixture
@@ -60,8 +47,7 @@ def requester(db):
 @pytest.fixture
 def administrator(db):
     account = db.scalar(select(Account).where(Account.email == BOOTSTRAP["email"]))
-    add_device(db, account)
-    return account
+    return sign_in_with_device(db, account)
 
 
 def add_colleague(db, name):
@@ -72,11 +58,11 @@ def add_colleague(db, name):
     db.add(account)
     db.flush()
     db.add(Membership(account_id=account.id))
-    add_device(db, account)
-    return account
+    return sign_in_with_device(db, account)
 
 
-def add_device(db, account):
+def sign_in_with_device(db, account):
+    """Return the `Member` that a route would pass to the run functions."""
     token_hash = f"session-{account.id}"
     db.add(
         LoginSession(
@@ -98,14 +84,15 @@ def add_device(db, account):
         )
     )
     db.flush()
+    return require_office_access(db, token_hash, NOW)
 
 
-def submit_request(db, run, account, quantity=2):
+def submit_request(db, run, member, quantity=2):
     """Save a request with one line, and return the line."""
     item = MenuItem(
         shop="bakery", name="Synthetic bread", kind="other", price=Decimal("100.00"), position=0
     )
-    saved = SubmittedRequest(run_id=run.id, account_id=account.id)
+    saved = SubmittedRequest(run_id=run.id, account_id=member.id)
     db.add_all([item, saved])
     db.flush()
     line = RequestLine(
@@ -418,10 +405,10 @@ def test_changing_the_deadline_moves_only_the_reminders_that_still_wait(
     announcement = db.scalar(select(Delivery).limit(1))
     devices = select(Subscription).join(LoginSession)
 
-    def reminder(account, completed_at):
+    def reminder(member, completed_at):
         delivery = Delivery(
             run_id=run.id,
-            subscription_id=db.scalar(devices.where(LoginSession.account_id == account.id)).id,
+            subscription_id=db.scalar(devices.where(LoginSession.account_id == member.id)).id,
             category="closing_reminders",
             due_at=NOW,
             expires_at=run.closes_at,
@@ -514,12 +501,12 @@ def test_an_unknown_run_is_not_open(db):
         lifecycle.require_open_run(db, uuid4(), NOW)
 
 
-def saved_lines(db, account):
+def saved_lines(db, member):
     """The (quantity, note) of every request line that the colleague has on any run."""
     rows = db.execute(
         select(RequestLine.quantity, RequestLine.note)
         .join(SubmittedRequest)
-        .where(SubmittedRequest.account_id == account.id)
+        .where(SubmittedRequest.account_id == member.id)
         .order_by(RequestLine.quantity)
     )
     return [tuple(row) for row in rows]

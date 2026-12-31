@@ -19,22 +19,19 @@ from pydantic import (
     model_validator,
 )
 from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 
-from office.accounts.models import Account, Grant, LoginSession, Membership
-from office.accounts.routes import (
-    authenticated_member,
-    current_session,
-    locked_office_member,
-    office_member,
-)
-from office.dependencies import Db
+from office.accounts.access import has_office_access, require_office_access
+from office.accounts.cookies import SESSION_COOKIE, digest
+from office.accounts.models import Role
+from office.clock import ClockFunction
+from office.dependencies import Clock, Db, LockedMember, LockedMenuMaintainer, OfficeMember
 from office.menus.errors import (
     CoffeeOutsideCoffeeShop,
     FavouritesInvalid,
     FavouritesPermissionRequired,
     MenuChanged,
     MenuItemNotFound,
-    MenuMaintainerRequired,
 )
 from office.menus.models import FAVOURITE_SLOTS, MenuItem
 
@@ -89,15 +86,6 @@ class ItemView(ItemValues):
         return format(value, ".2f") if value is not None else None
 
 
-def maintainer(
-    account: Annotated[Account, Depends(locked_office_member)],
-    db: Db,
-):
-    if not db.get(Grant, (account.id, "menu_maintainer")):
-        raise MenuMaintainerRequired
-    return account
-
-
 def items(db, shop):
     return list(
         db.scalars(
@@ -119,7 +107,7 @@ def catalogue(db):
 
 @router.get("")
 def browse(
-    actor: Annotated[Account, Depends(office_member)],
+    actor: OfficeMember,
     db: Db,
 ):
     return catalogue(db)
@@ -133,30 +121,23 @@ def menu_version(db) -> str:
     return hashlib.sha256(json.dumps(shops, sort_keys=True).encode()).hexdigest()
 
 
-def read_state(app, token_hash: str) -> str | None:
+def read_state(
+    sessions: sessionmaker[Session], clock: ClockFunction, token_hash: str
+) -> str | None:
     """The current menu version, or None once the session no longer has office access."""
-    with app.state.sessions() as db:
-        session = db.get(LoginSession, token_hash)
-        if not session or session.revoked_at or session.expires_at <= app.state.now():
-            return None
-        account = db.get(Account, session.account_id)
-        membership = db.get(Membership, session.account_id)
-        if (
-            not account
-            or not account.enabled
-            or account.temporary_password_expires_at is not None
-            or not membership
-            or not membership.active
-        ):
+    with sessions() as db:
+        if not has_office_access(db, token_hash, clock()):
             return None
         return menu_version(db)
 
 
-async def menu_updates(app, token_hash: str, interval: float) -> AsyncIterator[str]:
+async def menu_updates(
+    sessions: sessionmaker[Session], clock: ClockFunction, token_hash: str, interval: float
+) -> AsyncIterator[str]:
     """Yield the current menu version at once, then again after every change."""
     last = None
     while True:
-        version = await asyncio.to_thread(read_state, app, token_hash)
+        version = await asyncio.to_thread(read_state, sessions, clock, token_hash)
         if version is None:
             return
         if version != last:
@@ -165,25 +146,27 @@ async def menu_updates(app, token_hash: str, interval: float) -> AsyncIterator[s
         await asyncio.sleep(interval)
 
 
-def stream_session(request: Request) -> str:
+def stream_session(request: Request, clock: Clock) -> str:
     """Check office access and return the session's token hash, holding no connection afterwards.
 
     The session closes before the stream starts, whatever scope the request's own session has. A
     request-scoped session would keep a connection for as long as the screen stays open.
     """
     with request.app.state.sessions() as db:
-        session = current_session(request, db)
-        office_member(authenticated_member(request, session, db))
-        return session.token_hash
+        token_hash = digest(request.cookies.get(SESSION_COOKIE, ""))
+        require_office_access(db, token_hash, clock())
+        return token_hash
 
 
 @router.get("/events", response_class=EventSourceResponse)
 async def menu_events(
     request: Request,
+    clock: Clock,
     token_hash: Annotated[str, Depends(stream_session)],
 ) -> AsyncIterator[ServerSentEvent]:
     """Announce menu versions only; clients fetch the menu through the authorised endpoint."""
-    async for version in menu_updates(request.app, token_hash, interval=1.0):
+    sessions = request.app.state.sessions
+    async for version in menu_updates(sessions, clock, token_hash, interval=1.0):
         yield ServerSentEvent(event="menu", id=version, data=version)
 
 
@@ -196,7 +179,7 @@ def validate_shop(shop, values):
 def add(
     shop: Shop,
     values: ItemValues,
-    actor: Annotated[Account, Depends(maintainer)],
+    actor: LockedMenuMaintainer,
     db: Db,
 ):
     validate_shop(shop, values)
@@ -221,10 +204,10 @@ class Favourites(BaseModel):
 @router.post("/favourites")
 def curate(
     values: Favourites,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    actor: LockedMember,
     db: Db,
 ) -> dict[str, bool]:
-    if not any(db.get(Grant, (actor.id, role)) for role in ("administrator", "menu_maintainer")):
+    if actor.roles.isdisjoint({Role.ADMINISTRATOR, Role.MENU_MAINTAINER}):
         raise FavouritesPermissionRequired
     positions = {id: index for index, id in enumerate(values.ids)}
     rows = db.scalars(
@@ -244,7 +227,7 @@ def curate(
 def reorder(
     shop: Shop,
     values: Reorder,
-    actor: Annotated[Account, Depends(maintainer)],
+    actor: LockedMenuMaintainer,
     db: Db,
 ):
     rows = items(db, shop)
@@ -261,7 +244,7 @@ def edit(
     shop: Shop,
     item_id: UUID,
     values: ItemValues,
-    actor: Annotated[Account, Depends(maintainer)],
+    actor: LockedMenuMaintainer,
     db: Db,
 ):
     validate_shop(shop, values)

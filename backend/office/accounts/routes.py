@@ -1,106 +1,37 @@
-import hashlib
 import secrets
-from typing import Annotated
 
 from argon2.exceptions import VerificationError
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from office import constants
-from office.accounts.credentials import passwords
+from office.accounts.access import check_membership, check_temporary_password
+from office.accounts.cookies import CSRF_COOKIE, SESSION_COOKIE, digest
+from office.accounts.credentials import lock_account, passwords, revoke_sessions
 from office.accounts.errors import (
-    CsrfRejected,
     CurrentPasswordIncorrect,
-    OfficeAccessEnded,
-    OfficeAccessUnavailable,
     PasswordUnchanged,
-    PersonalPasswordRequired,
     SignInRequired,
-    TemporaryPasswordExpired,
     TemporaryPasswordReused,
     WrongCredentials,
 )
-from office.accounts.models import Account, Installation, LoginSession, Membership
+from office.accounts.models import Account, LoginSession, Membership
 from office.accounts.profiles import DisplayNameValue, account_profile
-from office.dependencies import Db
+from office.clock import ClockFunction
+from office.dependencies import (
+    Clock,
+    CurrentSession,
+    Db,
+    LockedMember,
+    OfficeMember,
+    SignedInMember,
+)
 
 router = APIRouter(prefix="/api")
-SESSION_COOKIE = "__Host-office_session"
-CSRF_COOKIE = "__Host-office_csrf"
 # Equal-cost verification for unknown email addresses; no usable account credential.
 dummy_hash = passwords.hash(secrets.token_urlsafe(32))
-
-
-def digest(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
-def current_session(request: Request, db: Db) -> LoginSession:
-    token = request.cookies.get(SESSION_COOKIE, "")
-    session = db.get(LoginSession, digest(token)) if token else None
-    if not session or session.revoked_at or session.expires_at <= request.app.state.now():
-        raise SignInRequired
-    account = db.get(Account, session.account_id)
-    if not account or not account.enabled:
-        raise SignInRequired
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and not secrets.compare_digest(
-        session.csrf_hash, digest(request.cookies.get(CSRF_COOKIE, ""))
-    ):
-        raise CsrfRejected
-    return session
-
-
-def check_temporary_expiry(account: Account, request: Request):
-    if (
-        account.temporary_password_expires_at is not None
-        and account.temporary_password_expires_at <= request.app.state.now()
-    ):
-        raise TemporaryPasswordExpired
-
-
-def authenticated_member(
-    request: Request,
-    session: Annotated[LoginSession, Depends(current_session)],
-    db: Db,
-) -> Account:
-    membership = db.get(Membership, session.account_id)
-    account = db.get(Account, session.account_id, populate_existing=True)
-    if not account or not account.enabled:
-        raise SignInRequired
-    if not membership or not membership.active:
-        raise OfficeAccessEnded
-    check_temporary_expiry(account, request)
-    return account
-
-
-def office_member(
-    account: Annotated[Account, Depends(authenticated_member)],
-) -> Account:
-    if account.temporary_password_expires_at is not None:
-        raise PersonalPasswordRequired
-    return account
-
-
-def locked_office_member(
-    request: Request,
-    member: Annotated[Account, Depends(office_member)],
-    db: Db,
-    cookie_session: Annotated[LoginSession, Depends(current_session)],
-):
-    # Serialize permission-sensitive writes and recheck access after acquiring the lock.
-    db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
-    session = db.get(LoginSession, cookie_session.token_hash, populate_existing=True)
-    if not session or session.revoked_at or session.expires_at <= request.app.state.now():
-        raise SignInRequired
-    account = db.get(Account, member.id, populate_existing=True)
-    if not account or not account.enabled:
-        raise SignInRequired
-    membership = db.get(Membership, account.id, populate_existing=True)
-    if not membership or not membership.active or account.temporary_password_expires_at:
-        raise OfficeAccessUnavailable
-    return account
 
 
 def profile(account: Account, csrf: str, db: Session) -> dict:
@@ -117,7 +48,13 @@ def cookie(response: Response, name: str, value: str, max_age: int):
     )
 
 
-def session_csrf(request: Request, response: Response, session: LoginSession, db: Session) -> str:
+def session_csrf(
+    request: Request,
+    response: Response,
+    session: LoginSession,
+    db: Session,
+    clock: ClockFunction,
+) -> str:
     token = request.cookies.get(CSRF_COOKIE, "")
     if not secrets.compare_digest(session.csrf_hash, digest(token)):
         # A cross-site top-level CSRF navigation can replace the Strict cookie
@@ -131,16 +68,16 @@ def session_csrf(request: Request, response: Response, session: LoginSession, db
         )
         if repaired is None:
             raise SignInRequired
-        remaining = int((session.expires_at - request.app.state.now()).total_seconds())
+        remaining = int((session.expires_at - clock()).total_seconds())
         cookie(response, CSRF_COOKIE, token, max(0, remaining))
     return token
 
 
 @router.get("/auth/csrf")
-def csrf(request: Request, response: Response, db: Db):
+def csrf(request: Request, response: Response, clock: Clock, db: Db):
     session = db.get(LoginSession, digest(request.cookies.get(SESSION_COOKIE, "")))
-    if session and not session.revoked_at and session.expires_at > request.app.state.now():
-        return {"csrf_token": session_csrf(request, response, session, db)}
+    if session and not session.revoked_at and session.expires_at > clock():
+        return {"csrf_token": session_csrf(request, response, session, db, clock)}
     token = secrets.token_urlsafe(32)
     cookie(response, CSRF_COOKIE, token, 3600)
     return {"csrf_token": token}
@@ -156,6 +93,7 @@ def login(
     credentials: Credentials,
     request: Request,
     response: Response,
+    clock: Clock,
     db: Db,
 ):
     account = db.scalar(
@@ -169,11 +107,9 @@ def login(
         raise WrongCredentials from None
     if not account or not account.enabled:
         raise WrongCredentials
-    membership = db.get(Membership, account.id)
-    if not membership or not membership.active:
-        raise OfficeAccessEnded
-    check_temporary_expiry(account, request)
-    now = request.app.state.now()
+    check_membership(db.get(Membership, account.id))
+    now = clock()
+    check_temporary_password(account, now)
     if old_token := request.cookies.get(SESSION_COOKIE):
         db.execute(
             update(LoginSession)
@@ -200,31 +136,32 @@ def login(
 def session_info(
     request: Request,
     response: Response,
-    account: Annotated[Account, Depends(authenticated_member)],
-    session: Annotated[LoginSession, Depends(current_session)],
+    clock: Clock,
+    actor: SignedInMember,
     db: Db,
 ):
-    return profile(account, session_csrf(request, response, session, db), db)
+    token = session_csrf(request, response, actor.session, db, clock)
+    return profile(actor.account, token, db)
 
 
 @router.post("/auth/logout", status_code=204)
 def logout(
-    request: Request,
+    clock: Clock,
     response: Response,
-    session: Annotated[LoginSession, Depends(current_session)],
+    session: CurrentSession,
     db: Db,
 ):
     db.execute(
         update(LoginSession)
         .where(LoginSession.token_hash == session.token_hash)
-        .values(revoked_at=request.app.state.now())
+        .values(revoked_at=clock())
     )
     for name in [SESSION_COOKIE, CSRF_COOKIE]:
         cookie(response, name, "", 0)
 
 
 @router.get("/office/home")
-def home(account: Annotated[Account, Depends(office_member)]):
+def home(actor: OfficeMember):
     return {"active_run": None, "history": []}
 
 
@@ -235,25 +172,24 @@ class PersonalPassword(BaseModel):
 @router.post("/auth/setup-password", status_code=204)
 def setup_password(
     values: PersonalPassword,
-    request: Request,
+    clock: Clock,
     response: Response,
-    member: Annotated[Account, Depends(authenticated_member)],
-    session: Annotated[LoginSession, Depends(current_session)],
+    actor: SignedInMember,
     db: Db,
 ):
     # Serialize replacement with login and other setup attempts for this account.
     account = db.scalar(
         select(Account)
-        .where(Account.id == member.id)
+        .where(Account.id == actor.id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
     if not account:
         raise SignInRequired
-    db.refresh(session)
-    if session.revoked_at or account.temporary_password_expires_at is None:
+    db.refresh(actor.session)
+    if actor.session.revoked_at or account.temporary_password_expires_at is None:
         raise SignInRequired
-    check_temporary_expiry(account, request)
+    check_temporary_password(account, clock())
     try:
         passwords.verify(account.password_hash, values.password)
     except VerificationError:
@@ -263,9 +199,7 @@ def setup_password(
     account.password_hash = passwords.hash(values.password)
     account.temporary_password_expires_at = None
     db.execute(
-        update(LoginSession)
-        .where(LoginSession.account_id == account.id)
-        .values(revoked_at=request.app.state.now())
+        update(LoginSession).where(LoginSession.account_id == account.id).values(revoked_at=clock())
     )
     for name in [SESSION_COOKIE, CSRF_COOKIE]:
         cookie(response, name, "", 0)
@@ -278,11 +212,11 @@ class DisplayName(BaseModel):
 @router.post("/account/profile")
 def edit_profile(
     values: DisplayName,
-    account: Annotated[Account, Depends(locked_office_member)],
+    actor: LockedMember,
     db: Db,
 ):
-    account.display_name = values.display_name
-    return account_profile(account, db)
+    actor.account.display_name = values.display_name
+    return account_profile(actor.account, db)
 
 
 class PasswordChange(PersonalPassword):
@@ -292,17 +226,14 @@ class PasswordChange(PersonalPassword):
 @router.post("/account/password", status_code=204)
 def change_password(
     values: PasswordChange,
-    request: Request,
+    clock: Clock,
     response: Response,
-    account: Annotated[Account, Depends(locked_office_member)],
-    session: Annotated[LoginSession, Depends(current_session)],
+    actor: LockedMember,
     db: Db,
 ):
-    from office.accounts.credentials import lock_account, revoke_sessions
-
-    account = lock_account(db, account.id)
-    db.refresh(session)
-    if session.revoked_at:
+    account = lock_account(db, actor.id)
+    db.refresh(actor.session)
+    if actor.session.revoked_at:
         raise SignInRequired
     try:
         passwords.verify(account.password_hash, values.current_password)
@@ -311,6 +242,6 @@ def change_password(
     if values.password == values.current_password:
         raise PasswordUnchanged
     account.password_hash = passwords.hash(values.password)
-    revoke_sessions(db, account.id, request.app.state.now())
+    revoke_sessions(db, account.id, clock())
     for name in [SESSION_COOKIE, CSRF_COOKIE]:
         cookie(response, name, "", 0)

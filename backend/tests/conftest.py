@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 
 PUBLIC_ORIGIN = "https://testserver"
 BOOTSTRAP = {
@@ -138,6 +139,20 @@ def office(database_url):
         yield client, now, app.state.sessions
 
 
+@pytest.fixture
+def db(database_server, office_template):
+    """A session on an office with one administrator, without HTTP."""
+    from office.runtime import build_engine
+
+    create, drop = database_server
+    name, url = create(office_template)
+    engine = build_engine(url)
+    with Session(engine) as session:
+        yield session
+    engine.dispose()
+    drop(name)
+
+
 def sign_in(client, password="synthetic password only", email="colleague@example.com"):
     token = client.get("/api/auth/csrf").json()["csrf_token"]
     return client.post(
@@ -186,19 +201,19 @@ def assert_rejected(response, status, code, detail):
     assert response.json() == {"detail": detail, "code": code}
 
 
-def wait_for_blocked_request(sessions):
-    """Return once a request waits for a lock that the test holds."""
+def wait_for_blocked_request(sessions, count=1):
+    """Return once this many requests or workers wait for a lock."""
     waiting = text(
         "SELECT count(*) FROM pg_stat_activity"
         " WHERE datname = current_database() AND wait_event_type = 'Lock'"
     )
     with sessions() as watcher:
         for _ in range(100):
-            if watcher.scalar(waiting):
+            if watcher.scalar(waiting) >= count:
                 return
             watcher.rollback()
             time.sleep(0.05)
-    pytest.fail("No request waited for the lock")
+    pytest.fail(f"Fewer than {count} waited for a lock")
 
 
 @pytest.fixture

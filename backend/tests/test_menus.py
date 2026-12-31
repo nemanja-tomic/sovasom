@@ -1,7 +1,11 @@
 from uuid import uuid4
 
+import pytest
 from conftest import assert_rejected, sign_in
+from sqlalchemy import delete, func, update
 from test_colleagues import activate, mutate
+
+from office.accounts.models import Account, LoginSession, Membership
 
 
 def item(name="Flat white", **changes):
@@ -204,11 +208,11 @@ def test_administrator_can_curate_without_menu_maintenance(office):
 
 
 def watch(app, client):
-    from office.accounts.routes import SESSION_COOKIE, digest
+    from office.accounts.cookies import SESSION_COOKIE, digest
     from office.menus.routes import menu_updates
 
     token_hash = digest(client.cookies[SESSION_COOKIE])
-    return menu_updates(app, token_hash, interval=0.01)
+    return menu_updates(app.state.sessions, app.state.now, token_hash, interval=0.01)
 
 
 def test_menu_updates_announce_each_confirmed_change_without_private_data(office):
@@ -243,12 +247,24 @@ def test_menu_updates_announce_each_confirmed_change_without_private_data(office
     assert all(len(version) == 64 and "Espresso" not in version for version in seen)
 
 
-def test_menu_updates_stop_when_office_access_is_lost(office):
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(update(LoginSession).values(revoked_at=func.now()), id="signed out"),
+        pytest.param(
+            update(LoginSession).values(expires_at=LoginSession.created_at), id="expired sign-in"
+        ),
+        pytest.param(update(Membership).values(active=False), id="ended membership"),
+        pytest.param(update(Account).values(enabled=False), id="disabled account"),
+        pytest.param(delete(Account), id="deleted account"),
+        pytest.param(
+            update(Account).values(temporary_password_expires_at=func.now()),
+            id="temporary password",
+        ),
+    ],
+)
+def test_menu_updates_stop_when_office_access_is_lost(office, change):
     import asyncio
-
-    from sqlalchemy import update
-
-    from office.accounts.models import Membership
 
     client, _, sessions = office
     sign_in(client)
@@ -256,9 +272,8 @@ def test_menu_updates_stop_when_office_access_is_lost(office):
     async def scenario():
         updates = watch(client.app, client)
         await anext(updates)
-        with sessions() as db:
-            db.execute(update(Membership).values(active=False))
-            db.commit()
+        with sessions.begin() as db:
+            db.execute(change)
         return [version async for version in updates]
 
     assert asyncio.run(asyncio.wait_for(scenario(), 5)) == []

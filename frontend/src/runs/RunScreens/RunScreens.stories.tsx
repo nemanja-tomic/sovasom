@@ -72,8 +72,8 @@ export const AccessLost: Story = {
     load: async () => {
       throw new ApiError(
         403,
-        'Office access unavailable.',
-        'office_access_unavailable',
+        'Your office access is no longer available.',
+        'office_access_ended',
       );
     },
   },

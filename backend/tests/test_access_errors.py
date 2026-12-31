@@ -1,15 +1,16 @@
 """Rejected sign-ins, access checks and colleague management answer with a sentence and a code."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from conftest import assert_rejected, sign_in, wait_for_blocked_request
-from sqlalchemy import select, update
+from sqlalchemy import delete, update
 from test_colleagues import create_colleague, mutate
 
-from office.accounts.models import Account, Installation, LoginSession, Membership
+from office.accounts.access import take_office_lock
+from office.accounts.models import Account, Grant, LoginSession, Membership
 
 SIGN_IN_AGAIN = (401, "sign_in_required", "Please sign in again.")
 ACCESS_ENDED = (403, "office_access_ended", "Your office access is no longer available.")
@@ -17,6 +18,16 @@ TEMPORARY_EXPIRED = (
     403,
     "temporary_password_expired",
     "Temporary password expired. Ask an office administrator for help.",
+)
+PERSONAL_PASSWORD_REQUIRED = (
+    403,
+    "personal_password_required",
+    "Choose a personal password before entering the office.",
+)
+ADMINISTRATOR_REQUIRED = (
+    403,
+    "administrator_required",
+    "Only office administrators can manage colleagues.",
 )
 
 
@@ -57,12 +68,7 @@ def test_temporary_password_only_allows_choosing_a_personal_one(office):
     token = sign_in(client).json()["csrf_token"]
     temporary = create_colleague(client, token).json()["temporary_password"]
     token = sign_in(client, temporary, "new@example.com").json()["csrf_token"]
-    assert_rejected(
-        client.get("/api/office/home"),
-        403,
-        "personal_password_required",
-        "Choose a personal password before entering the office.",
-    )
+    assert_rejected(client.get("/api/office/home"), *PERSONAL_PASSWORD_REQUIRED)
     path = "/api/auth/setup-password"
     assert_rejected(
         mutate(client, token, path, {"password": temporary}),
@@ -118,9 +124,18 @@ def test_rejected_password_changes_say_what_is_wrong(office):
     [
         (update(LoginSession).values(revoked_at=LoginSession.created_at), SIGN_IN_AGAIN),
         (update(Account).values(enabled=False), SIGN_IN_AGAIN),
+        (update(Membership).values(active=False), ACCESS_ENDED),
         (
-            update(Membership).values(active=False),
-            (403, "office_access_unavailable", "Office access unavailable."),
+            update(Account).values(
+                temporary_password_expires_at=datetime(2026, 11, 24, tzinfo=UTC)
+            ),
+            PERSONAL_PASSWORD_REQUIRED,
+        ),
+        (
+            update(Account).values(
+                temporary_password_expires_at=datetime(2026, 11, 23, tzinfo=UTC)
+            ),
+            TEMPORARY_EXPIRED,
         ),
     ],
 )
@@ -128,7 +143,7 @@ def test_access_lost_while_waiting_for_the_office_lock(office, change, rejection
     client, _, sessions = office
     token = sign_in(client).json()["csrf_token"]
     with sessions() as db, ThreadPoolExecutor(max_workers=1) as pool:
-        db.scalar(select(Installation).where(Installation.id == 1).with_for_update())
+        take_office_lock(db)
         result = pool.submit(
             mutate, client, token, "/api/account/profile", {"display_name": "Renamed"}
         )
@@ -138,14 +153,65 @@ def test_access_lost_while_waiting_for_the_office_lock(office, change, rejection
         assert_rejected(result.result(timeout=10), *rejection)
 
 
+def test_a_sign_in_that_expires_while_waiting_for_the_office_lock_is_refused(office):
+    client, now, sessions = office
+    token = sign_in(client).json()["csrf_token"]
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sessions() as db:
+            take_office_lock(db)
+            result = pool.submit(
+                mutate, client, token, "/api/account/profile", {"display_name": "Renamed"}
+            )
+            wait_for_blocked_request(sessions)
+            now[0] += timedelta(days=30)
+        assert_rejected(result.result(timeout=10), *SIGN_IN_AGAIN)
+
+
+def test_a_permission_removed_while_waiting_for_the_office_lock_no_longer_counts(office):
+    client, _, sessions = office
+    token = sign_in(client).json()["csrf_token"]
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sessions.begin() as db:
+            take_office_lock(db)
+            result = pool.submit(create_colleague, client, token)
+            wait_for_blocked_request(sessions)
+            db.execute(delete(Grant))
+        assert_rejected(result.result(timeout=10), *ADMINISTRATOR_REQUIRED)
+
+
+def test_a_visitor_who_is_not_signed_in_is_refused_without_waiting_for_the_office_lock(office):
+    client, _, sessions = office
+    token = client.get("/api/auth/csrf").json()["csrf_token"]
+    with ThreadPoolExecutor(max_workers=1) as pool, sessions() as db:
+        take_office_lock(db)
+        result = pool.submit(
+            mutate, client, token, "/api/account/profile", {"display_name": "Renamed"}
+        )
+        assert_rejected(result.result(timeout=10), *SIGN_IN_AGAIN)
+
+
+def test_the_security_cookie_is_checked_after_the_sign_in_and_before_the_membership(office):
+    client, _, sessions = office
+    sign_in(client)
+    session = client.cookies["__Host-office_session"]
+    client.cookies.clear()
+    # The cookie and header match each other, but not the sign-in.
+    client.cookies.update({"__Host-office_session": session, "__Host-office_csrf": "forged"})
+
+    def rename():
+        return mutate(client, "forged", "/api/account/profile", {"display_name": "Renamed"})
+
+    with sessions.begin() as db:
+        db.execute(update(Membership).values(active=False))
+    assert_rejected(rename(), 403, "csrf_rejected", "Refresh the page and try again.")
+    with sessions.begin() as db:
+        db.execute(update(LoginSession).values(revoked_at=LoginSession.created_at))
+    assert_rejected(rename(), *SIGN_IN_AGAIN)
+
+
 def test_managing_colleagues_needs_an_administrator(office, colleague):
     response = colleague.get("/api/office/colleagues")
-    assert_rejected(
-        response,
-        403,
-        "administrator_required",
-        "Only office administrators can manage colleagues.",
-    )
+    assert_rejected(response, *ADMINISTRATOR_REQUIRED)
 
 
 @pytest.mark.parametrize(

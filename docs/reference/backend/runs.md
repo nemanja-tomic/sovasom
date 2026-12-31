@@ -36,10 +36,12 @@ Recording an unavailable quantity then checks the request line and the quantity.
 
 The functions work in the caller's transaction and never commit. The caller passes `now`:
 
-- Web requests and account code read it after they hold the office lock. A deadline that passes while
-  a request waits for the lock is then respected.
-- The worker reads it at the start of its tick, before `close_due_runs` takes the lock. A run that
-  falls due in between closes on the next tick.
+- Requests that change something, and account code, read it after they hold the office lock. A
+  deadline that passes while a request waits for the lock is then respected.
+- Requests that only read don't hold the lock. [Reading a run](#reading-a-run) says what else they
+  pass.
+- The worker reads it at the start of its tick. A run that falls due while `close_due_runs` waits for
+  the lock closes on the next tick.
 
 ### Reading a run
 
@@ -54,6 +56,22 @@ functions in `office/runs/lifecycle.py` instead of querying the run:
 
 `require_open_run` also raises `requests_closed` for an unknown run. Submitting, editing and
 withdrawing a request use it.
+
+A route that only reads doesn't hold the office lock. It passes its `Clock` as well:
+
+```python
+run = lifecycle.active_run(db, clock(), clock=clock)
+```
+
+If the run is overdue, the read [waits for the lock](#closing-at-the-deadline) and then reads the
+clock again. A deadline that passes during the wait is then respected here too.
+
+Load the run before its shopping list. The read doesn't hold the lock, so another request can save a
+change after the run is loaded and before the list is loaded. The runner then has an old revision
+with a newer list, and an action with that revision is refused with `run_changed`. In the other
+order, an outdated list would have the current revision.
+`backend/tests/test_reads_without_the_office_lock.py` saves a change after each query of a read and
+fails when the runner gets an outdated list with the current revision.
 
 Two reads don't close overdue runs. Run history lists only ended runs, and reading one's own request
 returns no run status.
@@ -109,8 +127,9 @@ For someone who left earlier, a deletion skips the last-administrator check and 
 
 ### Add an action
 
-1. Add a function to `office/runs/lifecycle.py` that takes the session, the run's ID, the acting
-   account, the revision and `now`.
+1. Add a function to `office/runs/lifecycle.py` that takes the session, the run's ID, the `Member`
+   who acts, the revision and `now`. The route passes the `Member` it receives from its
+   [access check](access.md).
 2. Call `require_run` first. It closes overdue runs and makes the five checks. Pass `required_status`
    when the action works in one status only.
 3. Change the run, increase `revision` by one, and then save any push message with
@@ -129,9 +148,14 @@ due runs and closes them:
 - A run with at least one request moves to shopping.
 - A run without requests is cancelled.
 
+It first looks for a due run without the office lock, and returns when there is none. Otherwise it
+takes the lock and looks again, because someone may have extended, closed or cancelled the run during
+the wait. It closes only a run that is still due. [ADR 0002](../../adr/0002-one-office-lock.md) records
+why reads take the lock in this case only.
+
 The worker calls `close_due_runs` about once a second, and [reading a run](#reading-a-run) calls it
-first. See [closing due runs](database.md#closing-due-runs) for the office lock and the
-transaction, and the [worker reference](worker.md) for the loop.
+first. See [closing due runs](database.md#closing-due-runs) for the transaction, and the
+[worker reference](worker.md) for the loop.
 
 A restart loses nothing, because `closes_at` is saved with the run. After an outage, the first tick
 of the worker or the first read closes every run that fell due in the meantime.

@@ -80,8 +80,8 @@ export const AccessLost: StoryObj<typeof App> = {
     stubFetch(async () =>
       Response.json(
         {
-          detail: 'Office access unavailable',
-          code: 'office_access_unavailable',
+          detail: 'Your office access is no longer available.',
+          code: 'office_access_ended',
         },
         { status: 403 },
       ),

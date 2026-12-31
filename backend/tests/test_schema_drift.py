@@ -24,6 +24,7 @@ from sqlalchemy import (
     inspect,
 )
 
+from office.accounts.models import Role
 from office.database import Base, register_models
 from office.runs.models import RunStatus
 from office.runtime import build_engine
@@ -116,11 +117,15 @@ def test_migrated_constraint_names_match_models(migrated_engine):
     assert declared == migrated, "Constraint names differ:\n" + pformat(mismatches)
 
 
-def test_run_statuses_match_the_database_rule(migrated_engine):
-    checks = inspect(migrated_engine).get_check_constraints("runs")
-    rule = next(check["sqltext"] for check in checks if check["name"] == "runs_status_known")
+@pytest.mark.parametrize(
+    ("table", "rule_name", "values"),
+    [("runs", "runs_status_known", RunStatus), ("grants", "grants_role_known", Role)],
+)
+def test_enum_values_match_the_database_rule(migrated_engine, table, rule_name, values):
+    checks = inspect(migrated_engine).get_check_constraints(table)
+    rule = next(check["sqltext"] for check in checks if check["name"] == rule_name)
 
-    assert set(re.findall(r"'(\w+)'", rule)) == set(RunStatus)
+    assert set(re.findall(r"'(\w+)'", rule)) == set(values)
 
 
 # A fresh interpreter, because this test process has already imported every model.

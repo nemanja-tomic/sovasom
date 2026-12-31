@@ -6,7 +6,7 @@ from conftest import BOOTSTRAP, sign_in
 from sqlalchemy import text
 from test_push import post, subscribed_office, unreachable
 
-from office.accounts.routes import SESSION_COOKIE
+from office.accounts.cookies import SESSION_COOKIE
 
 
 def test_failure_paths_log_no_personal_data(office, json_logs):

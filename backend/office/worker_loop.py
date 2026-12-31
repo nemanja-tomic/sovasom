@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from office import heartbeat
+from office.clock import ClockFunction
 from office.config import Settings
 from office.notifications.delivery import deliver_pending
 from office.process import running
@@ -53,7 +54,7 @@ def loop(
     *,
     heartbeat_path: Path,
     sleep: Callable[[float], object],
-    clock: Callable[[], datetime],
+    clock: ClockFunction,
 ) -> NoReturn:
     """Run each step once per tick in its own guard; only KeyboardInterrupt and SystemExit end it.
 

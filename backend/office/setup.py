@@ -14,7 +14,7 @@ from pydantic import BaseModel, EmailStr, Field, SecretStr, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from office.accounts.models import Account, Grant, Installation, Membership
+from office.accounts.models import Account, Grant, Installation, Membership, Role
 from office.config import Settings
 from office.logs import configure_logging
 from office.runtime import open_sessions
@@ -47,8 +47,8 @@ def initialize(settings: Settings, values: dict) -> bool:
         db.flush()
         db.add_all(
             [
-                Grant(account_id=account.id, role="administrator"),
-                Grant(account_id=account.id, role="menu_maintainer"),
+                Grant(account_id=account.id, role=Role.ADMINISTRATOR),
+                Grant(account_id=account.id, role=Role.MENU_MAINTAINER),
                 Installation(id=1),
             ]
         )

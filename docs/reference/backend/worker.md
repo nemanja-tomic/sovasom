@@ -29,6 +29,9 @@ Each tick reads the clock and passes that time to two steps, run in order:
 | `close due runs`         | `close_due_runs`: closes runs that still accept requests [after their closing deadline](runs.md#closing-at-the-deadline) |
 | `deliver pending pushes` | `deliver_pending`: reconciles reminders and sends due pushes                                                             |
 
+`close_due_runs` takes the office lock only when a run is due, so most ticks close nothing and don't
+wait for changes in this step. [ADR 0002](../../adr/0002-one-office-lock.md) explains the lock.
+
 `close_due_runs` never commits, so its step runs it in `sessions.begin()`. Delivery commits its own
 work; see [saving changes outside a request](database.md#outside-a-request).
 

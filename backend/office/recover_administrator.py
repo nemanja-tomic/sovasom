@@ -8,22 +8,24 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from office.accounts.access import take_office_lock
 from office.accounts.credentials import lock_account, temporary_credentials
-from office.accounts.models import Account, Grant, Installation, Membership
+from office.accounts.models import Account, Grant, Installation, Membership, Role
 from office.config import Settings
 from office.logs import configure_logging
 from office.runtime import open_sessions
 
 
 def recover(db: Session, email: str) -> dict[str, str]:
-    if not db.scalar(select(Installation).where(Installation.id == 1).with_for_update()):
+    take_office_lock(db)
+    if not db.get(Installation, 1):
         raise ValueError("Office is not initialized.")
     administrators = list(
         db.scalars(
             select(Account)
             .join(Membership)
             .join(Grant)
-            .where(Grant.role == "administrator", Membership.active, Account.enabled)
+            .where(Grant.role == Role.ADMINISTRATOR, Membership.active, Account.enabled)
         )
     )
     if len(administrators) != 1 or administrators[0].email != email.strip().casefold():

@@ -1,3 +1,4 @@
+import pytest
 from conftest import PUBLIC_ORIGIN, sign_in
 from httpx import Cookies
 from test_colleagues import activate, mutate
@@ -117,8 +118,8 @@ def test_reset_waiting_for_serialization_rechecks_revoked_actor(office):
 
     from sqlalchemy import event, select
 
+    from office.accounts.cookies import digest
     from office.accounts.models import Installation, LoginSession
-    from office.accounts.routes import digest
 
     client, now, sessions = office
     identity = sign_in(client).json()
@@ -181,3 +182,14 @@ def test_operator_refuses_recovery_with_multiple_administrators(office, database
     assert response.returncode == 1
     assert not response.stdout
     assert client.get("/api/office/home").status_code == 200
+
+
+def test_recovery_of_an_office_that_is_not_set_up_is_refused(db):
+    from sqlalchemy import delete
+
+    from office.accounts.models import Installation
+    from office.recover_administrator import recover
+
+    db.execute(delete(Installation))
+    with pytest.raises(ValueError, match="Office is not initialized"):
+        recover(db, "colleague@example.com")

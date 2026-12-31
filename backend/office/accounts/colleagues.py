@@ -1,45 +1,37 @@
-"""Administrator access management, serialized through the installation row."""
+"""Administrator access management. Every change takes the office lock."""
 
 import secrets
 import uuid
-from collections.abc import Callable
-from datetime import datetime
-from typing import Annotated
 
 from email_validator import EmailNotValidError, validate_email
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter
 from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from office import constants
-from office.accounts.credentials import lock_account, revoke_sessions, temporary_credentials
+from office.accounts.credentials import (
+    lock_account,
+    passwords,
+    revoke_sessions,
+    temporary_credentials,
+)
 from office.accounts.errors import (
     ActiveMembershipNotFound,
-    AdministratorRequired,
     ColleagueNotFound,
     DeletionNotConfirmed,
     EmailTaken,
     LastAdministrator,
 )
-from office.accounts.models import Account, Grant, Membership
+from office.accounts.models import Account, Grant, Membership, Role
 from office.accounts.profiles import DisplayNameValue, account_profile
-from office.accounts.routes import locked_office_member, passwords
+from office.clock import ClockFunction
 from office.database import constraint_errors
-from office.dependencies import Db
+from office.dependencies import Administrator, Clock, Db, LockedAdministrator, LockedMember
 from office.runs.lifecycle import member_erased, member_left
 
 router = APIRouter(prefix="/api/office/colleagues")
 membership_router = APIRouter(prefix="/api/office/membership")
-
-
-def administrator(
-    account: Annotated[Account, Depends(locked_office_member)],
-    db: Db,
-):
-    if not db.get(Grant, (account.id, "administrator")):
-        raise AdministratorRequired
-    return account
 
 
 class Permissions(BaseModel):
@@ -64,8 +56,8 @@ class NewColleague(BaseModel):
 
 def assign_permissions(account_id, permissions, db):
     for role, enabled in [
-        ("administrator", permissions.is_administrator),
-        ("menu_maintainer", permissions.is_menu_maintainer),
+        (Role.ADMINISTRATOR, permissions.is_administrator),
+        (Role.MENU_MAINTAINER, permissions.is_menu_maintainer),
     ]:
         grant = db.get(Grant, (account_id, role))
         if enabled and not grant:
@@ -75,7 +67,7 @@ def assign_permissions(account_id, permissions, db):
 
 
 @router.get("")
-def colleagues(actor: Annotated[Account, Depends(administrator)], db: Db):
+def colleagues(actor: Administrator, db: Db):
     accounts = db.execute(
         select(Account, Membership)
         .join(Membership)
@@ -91,12 +83,12 @@ def colleagues(actor: Annotated[Account, Depends(administrator)], db: Db):
 @router.post("", status_code=201)
 def create_colleague(
     values: NewColleague,
-    request: Request,
-    actor: Annotated[Account, Depends(administrator)],
+    clock: Clock,
+    actor: LockedAdministrator,
     db: Db,
 ):
     temporary = secrets.token_urlsafe(24)
-    expires = request.app.state.now() + constants.TEMPORARY_PASSWORD_LIFETIME
+    expires = clock() + constants.TEMPORARY_PASSWORD_LIFETIME
     account = Account(
         email=values.email,
         display_name=values.display_name,
@@ -121,7 +113,7 @@ def create_colleague(
 def permissions(
     account_id: uuid.UUID,
     values: Permissions,
-    actor: Annotated[Account, Depends(administrator)],
+    actor: LockedAdministrator,
     db: Db,
 ):
     account = db.get(Account, account_id)
@@ -135,24 +127,22 @@ def permissions(
 
 
 def protect_last_administrator(db, account_id):
-    if db.get(Grant, (account_id, "administrator")):
+    if db.get(Grant, (account_id, Role.ADMINISTRATOR)):
         administrators = list(
             db.scalars(
                 select(Grant.account_id)
                 .join(Membership)
                 .join(Account)
-                .where(Grant.role == "administrator", Membership.active, Account.enabled)
+                .where(Grant.role == Role.ADMINISTRATOR, Membership.active, Account.enabled)
             )
         )
         if len(administrators) <= 1:
             raise LastAdministrator
 
 
-def end_membership(
-    db: Session, account_id: uuid.UUID, clock: Callable[[], datetime], actor_id: uuid.UUID
-):
-    # The caller holds the installation lock. The account lock also excludes
-    # login, so a concurrent login cannot create a session after revocation.
+def end_membership(db: Session, account_id: uuid.UUID, clock: ClockFunction, actor_id: uuid.UUID):
+    # The caller holds the office lock. The account lock also excludes login,
+    # so a concurrent login cannot create a session after revocation.
     account = lock_account(db, account_id)
     membership = db.get(Membership, account_id)
     if not account or not account.enabled or not membership or not membership.active:
@@ -162,7 +152,7 @@ def end_membership(
 
 
 def apply_membership_removal(
-    db: Session, membership: Membership, clock: Callable[[], datetime], actor_id: uuid.UUID
+    db: Session, membership: Membership, clock: ClockFunction, actor_id: uuid.UUID
 ):
     account_id = membership.account_id
     protect_last_administrator(db, account_id)
@@ -177,21 +167,21 @@ def apply_membership_removal(
 
 @membership_router.post("/leave", status_code=204)
 def leave(
-    request: Request,
-    actor: Annotated[Account, Depends(locked_office_member)],
+    clock: Clock,
+    actor: LockedMember,
     db: Db,
 ):
-    end_membership(db, actor.id, request.app.state.now, actor.id)
+    end_membership(db, actor.id, clock, actor.id)
 
 
 @router.post("/{account_id}/remove")
 def remove(
     account_id: uuid.UUID,
-    request: Request,
-    actor: Annotated[Account, Depends(administrator)],
+    clock: Clock,
+    actor: LockedAdministrator,
     db: Db,
 ):
-    account = end_membership(db, account_id, request.app.state.now, actor.id)
+    account = end_membership(db, account_id, clock, actor.id)
     return account_profile(account, db) | {"membership_active": False}
 
 
@@ -203,8 +193,8 @@ class AccountDeletion(BaseModel):
 def delete_account(
     account_id: uuid.UUID,
     values: AccountDeletion,
-    request: Request,
-    actor: Annotated[Account, Depends(administrator)],
+    clock: Clock,
+    actor: LockedAdministrator,
     db: Db,
 ):
     if not values.request_confirmed:
@@ -214,7 +204,7 @@ def delete_account(
     if not account or not account.enabled or not membership:
         raise ColleagueNotFound
     if membership.active:
-        apply_membership_removal(db, membership, request.app.state.now, actor.id)
+        apply_membership_removal(db, membership, clock, actor.id)
     member_erased(db, account_id)
     db.delete(account)
 
@@ -222,7 +212,7 @@ def delete_account(
 @router.post("/{account_id}/restore")
 def restore(
     account_id: uuid.UUID,
-    actor: Annotated[Account, Depends(administrator)],
+    actor: LockedAdministrator,
     db: Db,
 ):
     account = lock_account(db, account_id)
@@ -250,8 +240,8 @@ class CredentialReset(BaseModel):
 def reset_credentials(
     account_id: uuid.UUID,
     values: CredentialReset,
-    request: Request,
-    actor: Annotated[Account, Depends(administrator)],
+    clock: Clock,
+    actor: LockedAdministrator,
     db: Db,
 ):
     account = lock_account(db, account_id)
@@ -262,7 +252,7 @@ def reset_credentials(
         account.email = values.email
         with constraint_errors({"accounts_email_key": EmailTaken}):
             db.flush()
-    temporary = temporary_credentials(db, account, request.app.state.now())
+    temporary = temporary_credentials(db, account, clock())
     return {
         "colleague": account_profile(account, db),
         "temporary_password": temporary,

@@ -4,7 +4,7 @@ from pydantic import AfterValidator, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from office.accounts.models import Account, Grant
+from office.accounts.models import Account, Grant, Role
 
 
 def required_display_name(value: str) -> str:
@@ -23,6 +23,6 @@ def account_profile(account: Account, db: Session) -> dict:
         "id": str(account.id),
         "display_name": account.display_name,
         "email": account.email,
-        "is_administrator": "administrator" in roles,
-        "is_menu_maintainer": "menu_maintainer" in roles,
+        "is_administrator": Role.ADMINISTRATOR in roles,
+        "is_menu_maintainer": Role.MENU_MAINTAINER in roles,
     }

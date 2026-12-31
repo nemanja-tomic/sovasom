@@ -1,7 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
-from conftest import sign_in
+from conftest import sign_in, wait_for_blocked_request
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from test_colleagues import activate, mutate
 
 PASSWORD = "personal synthetic password"
@@ -129,6 +131,35 @@ def test_departure_uses_authoritative_deadline_and_restoration_keeps_result(offi
         assert run["shopping"][0]["contributions"][0]["name"] == "New colleague"
     else:
         assert run is None
+
+
+def test_a_deadline_that_passes_while_a_removal_waits_for_the_account_is_respected(office):
+    from datetime import timedelta
+
+    from test_requests import prepare
+
+    from office.accounts.models import Account
+
+    admin, now, headers, item, path = prepare(office)
+    _, _, sessions = office
+    token = headers["X-CSRF-Token"]
+    member_id = activate(admin, token, "new@example.com")
+    line = {"item_id": item["id"], "quantity": 1, "coffee_choice": "blend"}
+    with TestClient(admin.app, base_url="https://testserver") as member:
+        identity = sign_in(member, email="new@example.com", password=PASSWORD).json()
+        assert mutate(member, identity["csrf_token"], path, {"lines": [line]}).status_code == 201
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sessions() as db:
+            db.scalar(select(Account).where(Account.email == "new@example.com").with_for_update())
+            removal = pool.submit(
+                mutate, admin, token, f"/api/office/colleagues/{member_id}/remove", {}
+            )
+            wait_for_blocked_request(sessions)
+            now[0] += timedelta(minutes=1)
+        assert removal.result(timeout=10).is_success
+    run = admin.get("/api/office/runs/active").json()
+    assert run["status"] == "shopping"
+    assert run["shopping"][0]["contributions"][0]["name"] == "New colleague"
 
 
 @pytest.mark.parametrize("operation", ["leave", "remove"])

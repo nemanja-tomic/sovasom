@@ -27,6 +27,32 @@ best effort: a crash after external acceptance can duplicate a notification. A n
 consolidates visible copies. Open windows show a deduplicated supplementary notice for eight
 seconds; its link reloads current authorized run state.
 
+### Sending a message
+
+A push service can take up to 10 seconds to answer, and nobody else in the office waits for it. After
+a worker claims a delivery, `deliver_pending` in `office/notifications/delivery.py` works in three
+steps:
+
+1. Take the [office lock](../adr/0002-one-office-lock.md), check that the message should still go
+   out and build it. Save everything decided so far, such as a closing reminder's new expiry time,
+   and release the lock. The one-minute claim starts again here, so time spent waiting for the lock
+   doesn't shorten it.
+2. Send the message, with no lock, no open transaction and no database connection.
+3. Take the lock again and save the result. Nothing is saved when the delivery is gone, is already
+   completed or was claimed by another worker in the meantime.
+
+This has two consequences:
+
+- Someone who signs out, loses access or turns off a category between steps 1 and 2 can still get
+  that one message. The same goes for a run that changes in that moment.
+- When several workers run, a runner who shortens the deadline while a closing reminder is being
+  sent makes that reminder due at once. Another worker can then send it a second time, and the
+  notification tag consolidates the two.
+
+Step 3 takes the lock because deleting an expired subscription also deletes its deliveries. Deleting
+an account touches the same rows in a different order, so without the lock the two could block each
+other.
+
 Joined-run updates are committed with deadline, early-close, collection and cancellation mutations.
 Submitted-request holders receive them except the actor; administrator cancellation also includes
 the runner. Membership departure applies the same audience rules and send-time access checks.

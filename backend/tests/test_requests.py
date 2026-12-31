@@ -3,7 +3,7 @@ from datetime import timedelta
 from threading import Barrier
 
 import pytest
-from conftest import sign_in
+from conftest import sign_in, wait_for_blocked_request
 from fastapi.testclient import TestClient
 
 
@@ -189,6 +189,24 @@ def test_submission_racing_deadline_transition_is_rejected_without_items(office)
             assert closing.result().json() is None
             assert submission.result().status_code == 409
         assert client.get(path).json() is None
+
+
+def test_a_deadline_that_passes_while_a_request_waits_for_the_office_lock_is_respected(office):
+    from office.accounts.access import take_office_lock
+
+    client, now, headers, item, path = prepare(office)
+    line = {"item_id": item["id"], "quantity": 1, "coffee_choice": "blend"}
+    _, _, sessions = office
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sessions() as db:
+            take_office_lock(db)
+            submission = pool.submit(client.post, path, headers=headers, json={"lines": [line]})
+            wait_for_blocked_request(sessions)
+            now[0] += timedelta(minutes=1)
+        response = submission.result(timeout=10)
+    assert response.status_code == 409
+    assert response.json()["code"] == "requests_closed"
+    assert client.get(path).json() is None
 
 
 def test_server_validates_item_availability_choice_and_current_price(office):

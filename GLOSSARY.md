@@ -7,6 +7,9 @@ Shared language for colleagues coordinating coffee and bakery purchases.
 **Office membership**:
 A person's access to the private office group, separate from their account.
 
+**Office access**:
+What a colleague has while signed in with a personal password and an active **office membership**. It is needed to use the office and to receive its notifications.
+
 **Office administrator**:
 An office member permitted to manage colleagues' office access and permissions, and cancel active runs.
 _Avoid_: Superuser (when referring to this office role)

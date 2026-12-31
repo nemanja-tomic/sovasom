@@ -1,21 +1,15 @@
 import base64
-from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
-from office.accounts.models import Account, LoginSession
-from office.accounts.routes import current_session, locked_office_member, office_member
-from office.dependencies import Db
+from office.dependencies import AppSettings, Clock, Db, LockedMember, OfficeMember
 from office.notifications.errors import NotificationsNotConfigured, SubscriptionInUse
 from office.notifications.models import Preferences, Subscription
 
 router = APIRouter(prefix="/api/notifications")
-Member = Annotated[Account, Depends(office_member)]
-LockedMember = Annotated[Account, Depends(locked_office_member)]
-Login = Annotated[LoginSession, Depends(current_session)]
 
 
 class Categories(BaseModel):
@@ -31,12 +25,12 @@ def categories(db, account_id):
 
 
 @router.get("")
-def status(request: Request, actor: Member, session: Login, db: Db):
+def status(settings: AppSettings, actor: OfficeMember, db: Db):
     return {
         "preferences": categories(db, actor.id),
-        "public_key": request.app.state.settings.vapid_public_key,
+        "public_key": settings.vapid_public_key,
         "device_enabled": db.scalar(
-            select(Subscription.id).where(Subscription.session_hash == session.token_hash)
+            select(Subscription.id).where(Subscription.session_hash == actor.session.token_hash)
         )
         is not None,
     }
@@ -107,17 +101,23 @@ class Device(BaseModel):
 
 
 @router.put("/device", status_code=204)
-def register(values: Device, request: Request, actor: LockedMember, session: Login, db: Db):
-    if not request.app.state.settings.vapid_public_key:
+def register(
+    values: Device,
+    settings: AppSettings,
+    clock: Clock,
+    actor: LockedMember,
+    db: Db,
+):
+    if not settings.vapid_public_key:
         raise NotificationsNotConfigured
     saved = db.scalar(select(Subscription).where(Subscription.endpoint == values.endpoint))
-    if saved and saved.session_hash != session.token_hash:
+    if saved and saved.session_hash != actor.session.token_hash:
         raise SubscriptionInUse
     if saved is None:
         saved = Subscription(
-            session_hash=session.token_hash,
+            session_hash=actor.session.token_hash,
             endpoint=values.endpoint,
-            created_at=request.app.state.now(),
+            created_at=clock(),
         )
         db.add(saved)
     saved.p256dh = values.keys.p256dh
@@ -125,8 +125,8 @@ def register(values: Device, request: Request, actor: LockedMember, session: Log
 
 
 @router.delete("/device", status_code=204)
-def unregister(actor: LockedMember, session: Login, db: Db):
+def unregister(actor: LockedMember, db: Db):
     for saved in db.scalars(
-        select(Subscription).where(Subscription.session_hash == session.token_hash)
+        select(Subscription).where(Subscription.session_hash == actor.session.token_hash)
     ):
         db.delete(saved)

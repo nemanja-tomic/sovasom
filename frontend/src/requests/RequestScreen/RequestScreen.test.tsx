@@ -120,13 +120,13 @@ it('stops protected request display when authoritative access is lost', async ()
   detail.mockRejectedValue(
     new ApiError(
       403,
-      'Office access unavailable.',
-      'office_access_unavailable',
+      'Your office access is no longer available.',
+      'office_access_ended',
     ),
   );
   fireEvent.focus(window);
   expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Office access unavailable.',
+    'Your office access is no longer available.',
   );
   expect(screen.queryByText(/Original coffee/)).toBeNull();
 });

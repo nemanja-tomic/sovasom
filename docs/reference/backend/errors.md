@@ -57,8 +57,9 @@ Three errors don't come from the `DomainError` handler. They use the same body b
 | `server_error`  | 500    | `RequestLogMiddleware`, in `office/request_log.py` | An exception that nothing else handles |
 
 The CSRF middleware answers before routing, so an exception raised there would not reach the
-handler. It builds the response from the `CsrfRejected` class instead. `current_session` raises the
-same class when the token does not match the signed-in session.
+handler. It builds the response from the `CsrfRejected` class instead. The
+[access check](access.md#the-rules) of a route raises the same class when the token does not match the
+signed-in session.
 
 `invalid_input` and `server_error` have no domain error class. Their codes are in `WebErrorCode` in
 `office/error_responses.py`. The [logging reference](logging.md#unhandled-exceptions) covers how an
